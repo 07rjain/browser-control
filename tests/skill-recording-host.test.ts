@@ -106,7 +106,7 @@ describe("skill recording host", () => {
     expect(review.preview).toContain('120. On https://example.com/');
     const write = vi.fn(async () => ({ name: "A long demonstration" }));
     await host.saveSkillRecording(write);
-    expect(write).toHaveBeenCalledWith(review.preview);
+    expect(write).toHaveBeenCalledWith(review.preview, undefined);
     expect((await host.readSkillRecording()).status).toBe("idle");
   });
 

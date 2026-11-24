@@ -83,6 +83,7 @@ if (recorderGlobal.__codexPageRecorder) {
   let dragSource: Element | null = null;
   const passwordFields = new WeakSet<Element>();
   let reportedSkips = new WeakSet<Element>();
+  let lastRecordedValues = new WeakMap<Element, string>();
   const fillTimers = new Map<Element, ReturnType<typeof setTimeout>>();
 
   function clearFrame(): void {
@@ -265,7 +266,9 @@ if (recorderGlobal.__codexPageRecorder) {
       skip(target, "sensitive");
       return;
     }
-    report({ kind: "fill", ...roleAndLabel(target), example: fieldValue(target) });
+    const example = fieldValue(target);
+    lastRecordedValues.set(target, example);
+    report({ kind: "fill", ...roleAndLabel(target), example });
   }
 
   function scheduleFill(element: Element): void {
@@ -325,6 +328,7 @@ if (recorderGlobal.__codexPageRecorder) {
         if (nonce !== command.nonce) {
           clearPending();
           reportedSkips = new WeakSet<Element>();
+          lastRecordedValues = new WeakMap<Element, string>();
         }
         nonce = command.nonce;
         listening = true;
@@ -357,6 +361,7 @@ if (recorderGlobal.__codexPageRecorder) {
 
   function onClick(event: RecordingEvent): void {
     if (!listening || !event.isTrusted || event.type !== "click") return;
+    flushPending();
     const target = nearestControl(event);
     if (!target) return;
     if (isSensitiveElement(target)) {
@@ -404,6 +409,7 @@ if (recorderGlobal.__codexPageRecorder) {
       isCrossFrame(target, "HTMLTextAreaElement") ||
       isContentEditable(target)
     ) {
+      if (event.type === "change" && (fillTimers.has(target) || lastRecordedValues.get(fillTarget(target)) === fieldValue(target))) return;
       scheduleFill(target);
     }
   }

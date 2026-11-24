@@ -20,6 +20,7 @@ import {
   type RecordingView,
   type StoredRecordingStep,
 } from "../shared/skill-recording";
+import { compileSkillReplay, type SkillReplay } from "../shared/skill-replay";
 import { cleanPageLabel, publicLocation, sanitizeSkillField } from "../shared/skill-text";
 
 const BROWSER_TASKS_KEY = "codexSidebarBrowserTasks";
@@ -395,7 +396,7 @@ export function updateSkillRecording(patch: {
 }
 
 export function saveSkillRecording(
-  write: (markdown: string) => Promise<{ name: string }>,
+  write: (markdown: string, replay?: SkillReplay) => Promise<{ name: string }>,
 ): Promise<{ name: string }> {
   return enqueue(async () => {
     const session = await loadSession();
@@ -405,7 +406,7 @@ export function saveSkillRecording(
     }
     const document = previewSkillDocument(session);
     if (!document.preview) throw new Error(document.previewError || "This recording cannot be saved.");
-    const saved = await write(document.preview);
+    const saved = await write(document.preview, compileSkillReplay(session));
     stopPorts();
     await saveSession(null);
     publish(null);

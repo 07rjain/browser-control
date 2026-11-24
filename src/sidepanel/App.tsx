@@ -20,6 +20,7 @@ import { AUTO_REVIEW_SETTINGS_KEY, DEFAULT_AUTO_REVIEW, REVIEW_MODEL, DEFAULT_RE
 import { describeReviewSupport, type ReviewSupport } from "../shared/companion-support";
 import AutoReviewSupport from "./AutoReviewSupport";
 import { IDLE_RECORDING_VIEW, MAX_RECORDING_STEPS, MAX_SKILL_DOCUMENT_CHARS, recordingStepSummary, type RecordingView } from "../shared/skill-recording";
+import type { ReplayResult } from "../shared/skill-replay";
 import { skillRecordingOfferEventSchema, skillRecordingOfferSchema } from "../shared/skill-offer";
 import { COMPANION_INSTALL_COMMAND, isLegacyThreadError, isMissingNativeHost, isWorkspaceRoutingTimeout, WORKSPACE_ROUTING_TIMEOUT_MESSAGE } from "../shared/companion-setup";
 import { requiresSignIn } from "../shared/auth-recovery";
@@ -386,6 +387,16 @@ export default function App() {
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [forkingMessageId, setForkingMessageId] = useState<string | null>(null);
   const [taughtSkills, setTaughtSkills] = useState<SidebarSkill[]>([]);
+  const [replayForm, setReplayForm] = useState<string | null>(null);
+  const [replayStatus, setReplayStatus] = useState<{
+    runId: string;
+    name: string;
+    completed: number;
+    total?: number;
+    status: ReplayResult["status"] | "running";
+    reason?: string;
+  } | null>(null);
+  const replayRunning = replayStatus?.status === "running";
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const modelPickerRef = useRef<HTMLDivElement>(null);
@@ -782,6 +793,16 @@ export default function App() {
           } else {
             if (data?.success === true) reauthenticationRequiredRef.current = false;
             void refreshAccount();
+          }
+          break;
+        }
+        case "skill.replayProgress": {
+          const progress = message.data as { runId?: string; completed?: number; total?: number } | undefined;
+          const { runId, completed, total } = progress ?? {};
+          if (typeof completed === "number" && typeof total === "number") {
+            setReplayStatus((status) => status?.status === "running" && status.runId === runId
+              ? { ...status, completed, total }
+              : status);
           }
           break;
         }
@@ -1185,6 +1206,21 @@ export default function App() {
     if (!choices.has(autoReview.model)) choices.set(autoReview.model, { id: autoReview.model, name: `${autoReview.model} · Unavailable` });
     return [...choices.values()];
   }, [autoReview.model, models]);
+
+  const runReplay = async (name: string, values: string[]) => {
+    const runId = crypto.randomUUID();
+    setReplayForm(null);
+    setMenuOpen(false);
+    setReplayStatus({ runId, name, status: "running", completed: 0 });
+    try {
+      const result = await sendRequest<ReplayResult>({ type: "SKILL_REPLAY_RUN", runId, name, values });
+      setReplayStatus({ runId, name, ...result });
+    } catch (cause) {
+      setReplayStatus((status) => status?.runId === runId
+        ? { ...status, status: "blocked", reason: cause instanceof Error ? cause.message : "The replay ended unexpectedly." }
+        : status);
+    }
+  };
 
   const runRecording = async (work: () => Promise<RecordingView | { name: string }>) => {
     setRecordingError(null);
@@ -1685,7 +1721,7 @@ export default function App() {
     }
   };
 
-  const canSend = (draft.trim().length > 0 || attachedFiles.length > 0 || Boolean(attachment)) && !streaming && !preparingFiles && !attachingPage && attachedFiles.every((file) => file.ready) && !recordingActive && authState === "ready";
+  const canSend = (draft.trim().length > 0 || attachedFiles.length > 0 || Boolean(attachment)) && !streaming && !preparingFiles && !attachingPage && attachedFiles.every((file) => file.ready) && !recordingActive && !replayRunning && authState === "ready";
   const greeting = greetingFor(new Date().getHours());
   const modelChoices = [{ id: "", name: "Codex default", isDefault: false }, ...models];
   const composerModels = modelChoices.filter((model) => visibleModelIds === null || visibleModelIds.includes(model.id) || model.id === selectedModel);
@@ -1803,7 +1839,7 @@ export default function App() {
             aria-label="Record a skill"
             aria-expanded={recordComposerOpen}
             data-tooltip={recordingActive ? "Finish or cancel the recording below" : "Record clicks and typing, then save them as a skill after review"}
-            disabled={streaming || recordingActive}
+            disabled={streaming || recordingActive || replayRunning}
             onClick={() => {
               setRecordComposerOpen((open) => !open);
               setMenuOpen(false);
@@ -2042,6 +2078,29 @@ export default function App() {
                         />
                       </label>
                       <p>{skill.description}</p>
+                      {skill.enabled && skill.replayInputs !== undefined && (
+                        replayForm === skill.name ? (
+                          <form className="skill-replay-fields" aria-label={`Replay ${skill.name}`} onSubmit={(event) => {
+                            event.preventDefault();
+                            const values = new FormData(event.currentTarget).getAll("value").map(String);
+                            void runReplay(skill.name, values);
+                          }}>
+                            {skill.replayInputs.map((label, fieldIndex) => (
+                              <label key={fieldIndex}>{label}<input name="value" maxLength={2_000} required /></label>
+                            ))}
+                            <div className="recording-actions">
+                              <button className="secondary-button" type="button" onClick={() => setReplayForm(null)}>Cancel</button>
+                              <button className="primary-button" type="submit" disabled={streaming || recordingActive || replayRunning}>Run in current tab</button>
+                            </div>
+                          </form>
+                        ) : (
+                          <button type="button" className="secondary-button" disabled={streaming || recordingActive || replayRunning}
+                            aria-label={`Replay ${skill.name}`}
+                            onClick={() => skill.replayInputs?.length ? setReplayForm(skill.name) : void runReplay(skill.name, [])}>
+                            Replay in current tab
+                          </button>
+                        )
+                      )}
                         <button
                           type="button"
                           className="skill-delete"
@@ -2222,6 +2281,22 @@ export default function App() {
       </div>
 
       <footer className="composer-wrap">
+        {replayStatus && (
+          <section className="recording-panel" aria-label="Skill replay">
+            <div role="status">
+              <h2>{replayStatus.name}</h2>
+              <p>{replayStatus.status === "running" ? "Replaying in the current tab" : replayStatus.status === "completed" ? "Replay complete" : replayStatus.status === "stopped" ? "Replay stopped" : "Replay blocked"}
+                {replayStatus.total !== undefined && ` · ${replayStatus.completed} of ${replayStatus.total} steps completed`}
+              </p>
+              {replayStatus.reason && <p>{replayStatus.reason}{replayStatus.completed > 0 ? " Check completed changes before running again." : ""}</p>}
+            </div>
+            <div className="recording-actions">
+              {replayRunning ? <button type="button" className="secondary-button"
+                onClick={() => void sendRequest({ type: "SKILL_REPLAY_STOP", runId: replayStatus.runId }).catch(() => undefined)}>Stop replay</button>
+                : <button type="button" className="secondary-button" onClick={() => setReplayStatus(null)}>Dismiss</button>}
+            </div>
+          </section>
+        )}
         {recordingActive && (
           <section className="recording-panel" aria-label="Skill recording">
             <p className="eyebrow">{recording.status === "review" ? "Review skill" : "Recording a skill"}</p>

@@ -47,6 +47,8 @@ import {
   stopSkillRecording,
   updateSkillRecording,
 } from "./skill-recording-host";
+import { executeSkillReplay } from "./skill-replay-host";
+import { skillReplaySchema } from "../shared/skill-replay";
 import { clearConversationStore, saveConversationSnapshot } from "./conversation-persist";
 import { captureCurrentPage, PagePermissionRequiredError } from "./page-extractor";
 import {
@@ -183,9 +185,12 @@ const canceledTasks = new Set<string>();
 const observedTasks = new Set<string>();
 const retiredTasks = new Set<string>();
 let lifecycleEpoch = 0;
+let activeReplay: { runId: string; controller: AbortController; documentId?: string } | undefined;
+let startingChat = 0;
+let startingRecording = 0;
 
 const extensionUpdates = createExtensionUpdater({
-  isBusyNow: () => pendingNative.size > 0 || processingCalls.size > 0 || decidingCalls.size > 0 ||
+  isBusyNow: () => activeReplay !== undefined || pendingNative.size > 0 || processingCalls.size > 0 || decidingCalls.size > 0 ||
     liveReviews.size > 0 || pendingApprovals.size > 0 || pendingPermissions.size > 0,
   isBusy: async () => {
     const [tasks, prompts, recording] = await Promise.all([
@@ -1072,8 +1077,8 @@ async function handleDynamicToolCall(input: unknown): Promise<void> {
       await finishTool(call, false, { error: "The previous action outcome is uncertain. Inspect the page before repeating it." }, "failed");
       return;
     }
-    if (await recordingBlocksBrowserWork()) {
-      await finishTool(call, false, { error: "Skill recording is open. Finish or cancel it before browser actions." }, "failed");
+    if (activeReplay || await recordingBlocksBrowserWork()) {
+      await finishTool(call, false, { error: "Finish the skill recording or replay before using browser actions." }, "failed");
       return;
     }
     if (call.namespace === "tabs") await handleTabCall(call, true);
@@ -1333,7 +1338,47 @@ async function cancelBrowserTask(threadId: string, turnId?: string): Promise<voi
   });
 }
 
-async function routeRequest(input: unknown): Promise<unknown> {
+async function runRecordedSkill(runId: string, name: string, values: string[], documentId?: string) {
+  if (activeReplay || startingChat || startingRecording || processingCalls.size || pendingApprovals.size || pendingPermissions.size) {
+    throw new Error("Finish or stop the current browser task before replaying a skill.");
+  }
+  const controller = new AbortController();
+  activeReplay = { runId, controller, documentId };
+  let stepCount: number | undefined;
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (tab?.id === undefined || !tab.url || !isSafeHttpUrl(tab.url)) throw new Error("Open the recorded page in the active tab.");
+    if (await recordingBlocksBrowserWork() || (await storedList<BrowserTaskState>(TASK_KEY))
+      .some((task) => !task.finished && !task.canceled && Date.now() - task.updatedAt < TASK_TOMBSTONE_TTL_MS)) {
+      throw new Error("Finish or stop the current browser task before replaying a skill.");
+    }
+    const replay = skillReplaySchema.parse(await requestNative("skills.readReplay", { name }));
+    stepCount = replay.steps.length;
+    const settings = await chrome.storage.local.get(BROWSER_TASK_ACTION_LIMIT_KEY);
+    return await executeSkillReplay({
+      runId, tabId: tab.id, url: tab.url, replay, values, signal: controller.signal,
+      actionLimit: normalizeBrowserTaskActionLimit(settings[BROWSER_TASK_ACTION_LIMIT_KEY]),
+      verifyAccess: async (tabId, url) => {
+        const current = await chrome.tabs.get(tabId);
+        if (current.discarded || current.url !== url || (current.pendingUrl && current.pendingUrl !== url)) {
+          throw new Error("The replay tab navigated or is no longer available.");
+        }
+        const { origin, originPattern } = await currentControlOrigin(tabId);
+        if (!(await hasRememberedControlAccess(originPattern))) {
+          throw new Error(`Browser actions have not been allowed on ${origin}. Grant access in chat or record the skill on this site first.`);
+        }
+      },
+      progress: (completed, total) => broadcast("skill.replayProgress", { runId, completed, total }),
+    });
+  } catch (error) {
+    if (!controller.signal.aborted) throw error;
+    return { status: "stopped", completed: 0, total: stepCount, reason: "Stopped by you." };
+  } finally {
+    activeReplay = undefined;
+  }
+}
+
+async function routeRequest(input: unknown, documentId?: string): Promise<unknown> {
   const request = uiRequestSchema.parse(input);
   switch (request.type) {
     case "EXTENSION_UPDATE_READ": return extensionUpdates.read();
@@ -1385,6 +1430,7 @@ async function routeRequest(input: unknown): Promise<unknown> {
     case "AUTH_CANCEL": return requestNative("auth.cancel", { loginId: request.loginId });
     case "AUTH_LOGOUT":
     case "DELETE_ALL_LOCAL_DATA":
+      activeReplay?.controller.abort();
       lifecycleEpoch++;
       pendingAccountRead = null;
       for (const key of observedTasks) {
@@ -1419,13 +1465,27 @@ async function routeRequest(input: unknown): Promise<unknown> {
     case "SKILLS_SET_ENABLED": return skillEnabledResponseSchema.parse(await requestNative("skills.setEnabled", { name: request.name, enabled: request.enabled }));
     case "SKILLS_DELETE": return skillDeletedResponseSchema.parse(await requestNative("skills.delete", { name: request.name }));
     case "RECORDING_READ": return readSkillRecording();
-    case "RECORDING_START": return startSkillRecording(request.description);
+    case "SKILL_REPLAY_RUN": return runRecordedSkill(request.runId, request.name, request.values, documentId);
+    case "SKILL_REPLAY_STOP": {
+      if (activeReplay?.runId !== request.runId) return { stopped: false };
+      activeReplay.controller.abort();
+      return { stopped: true };
+    }
+    case "RECORDING_START": {
+      if (activeReplay) throw new Error("Finish or stop the skill replay before recording.");
+      startingRecording++;
+      try {
+        return await startSkillRecording(request.description);
+      } finally {
+        startingRecording--;
+      }
+    }
     case "RECORDING_STOP": return stopSkillRecording();
     case "RECORDING_CANCEL": return cancelSkillRecording();
     case "RECORDING_GRANT": return grantSkillRecording(request.originPattern, request.granted);
     case "RECORDING_UPDATE": return updateSkillRecording(request);
     case "RECORDING_SAVE": {
-      const saved = await saveSkillRecording(async (markdown) => skillSavedResponseSchema.parse(await requestNative("skills.save", { markdown })));
+      const saved = await saveSkillRecording(async (markdown, replay) => skillSavedResponseSchema.parse(await requestNative("skills.save", { markdown, replay })));
       broadcast("skills.changed");
       return saved;
     }
@@ -1451,26 +1511,32 @@ async function routeRequest(input: unknown): Promise<unknown> {
       return result;
     }
     case "CHAT_SEND": {
-      if (await recordingBlocksBrowserWork()) throw new Error("Finish or cancel skill recording before sending a message.");
-      // Store updates do not update the separately installed native host.
-      // Older hosts read only text; current hosts prefer raw userText and
-      // assemble the separate pageContext themselves, avoiding duplication.
-      const page = request.pageContext;
-      const text = page
-        ? `${request.text.trim() || "Describe the attached files."}\n\nUser-attached untrusted page reference ${JSON.stringify({ title: page.title, url: page.url })}:\n${page.selectedText}\n${page.readableText}`
-        : request.text;
-      if (text.length > 80_000) throw new Error("The message and attachment text exceed 80,000 characters. Remove a file or choose fewer pages.");
-      const epoch = lifecycleEpoch;
-      const tabId = await ensureThreadWorkingTab(request.threadId);
-      await rememberThreadUrls(request.threadId, urlsInText(request.text));
-      const intents = (await storedList<ReviewIntent>(REVIEW_INTENTS_KEY)).filter((item) => item.threadId !== request.threadId && Date.now() - item.createdAt < 60_000);
-      await chrome.storage.session.set({ [REVIEW_INTENTS_KEY]: [...intents, { threadId: request.threadId, text: request.text.length <= 4000 ? request.text : undefined, createdAt: Date.now() }].slice(-20) });
-      const raw = await requestNative("chat.send", { threadId: request.threadId, userText: request.text, text, memoryVersion: request.memoryVersion, pageContext: request.pageContext, attachments: request.attachments, owner: request.owner, clientMessageId: request.clientMessageId, model: request.model });
-      const result = turnResponseSchema.extend({ replayed: z.boolean().optional(), attachments: z.array(attachmentSummarySchema).max(5).optional() }).parse(raw);
-      if (epoch !== lifecycleEpoch) throw new Error("This browser session was cleared before the message was accepted.");
-      if (!result.replayed) await initializeBrowserTask(request.threadId, result.turnId, tabId);
-      await chrome.storage.session.set({ [REVIEW_INTENTS_KEY]: (await storedList<ReviewIntent>(REVIEW_INTENTS_KEY)).filter((item) => item.threadId !== request.threadId) });
-      return result;
+      if (activeReplay) throw new Error("Finish or stop the skill replay before sending a message.");
+      startingChat++;
+      try {
+        if (await recordingBlocksBrowserWork()) throw new Error("Finish or cancel skill recording before sending a message.");
+        // Store updates do not update the separately installed native host.
+        // Older hosts read only text; current hosts prefer raw userText and
+        // assemble the separate pageContext themselves, avoiding duplication.
+        const page = request.pageContext;
+        const text = page
+          ? `${request.text.trim() || "Describe the attached files."}\n\nUser-attached untrusted page reference ${JSON.stringify({ title: page.title, url: page.url })}:\n${page.selectedText}\n${page.readableText}`
+          : request.text;
+        if (text.length > 80_000) throw new Error("The message and attachment text exceed 80,000 characters. Remove a file or choose fewer pages.");
+        const epoch = lifecycleEpoch;
+        const tabId = await ensureThreadWorkingTab(request.threadId);
+        await rememberThreadUrls(request.threadId, urlsInText(request.text));
+        const intents = (await storedList<ReviewIntent>(REVIEW_INTENTS_KEY)).filter((item) => item.threadId !== request.threadId && Date.now() - item.createdAt < 60_000);
+        await chrome.storage.session.set({ [REVIEW_INTENTS_KEY]: [...intents, { threadId: request.threadId, text: request.text.length <= 4000 ? request.text : undefined, createdAt: Date.now() }].slice(-20) });
+        const raw = await requestNative("chat.send", { threadId: request.threadId, userText: request.text, text, memoryVersion: request.memoryVersion, pageContext: request.pageContext, attachments: request.attachments, owner: request.owner, clientMessageId: request.clientMessageId, model: request.model });
+        const result = turnResponseSchema.extend({ replayed: z.boolean().optional(), attachments: z.array(attachmentSummarySchema).max(5).optional() }).parse(raw);
+        if (epoch !== lifecycleEpoch) throw new Error("This browser session was cleared before the message was accepted.");
+        if (!result.replayed) await initializeBrowserTask(request.threadId, result.turnId, tabId);
+        await chrome.storage.session.set({ [REVIEW_INTENTS_KEY]: (await storedList<ReviewIntent>(REVIEW_INTENTS_KEY)).filter((item) => item.threadId !== request.threadId) });
+        return result;
+      } finally {
+        startingChat--;
+      }
     }
     case "CHAT_CANCEL_SEND": {
       const cleanup = cancelBrowserTask(request.threadId);
@@ -1506,7 +1572,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
     return false;
   }
   const release = extensionUpdates.hold();
-  void routeRequest(message)
+  void routeRequest(message, sender.documentId)
     .then((data) => sendResponse({ ok: true, data } satisfies UiResponse))
     .catch((error: unknown) => {
       const isValidationError = error instanceof z.ZodError;
@@ -1526,7 +1592,13 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   void handleRemovedWorkingTab(tabId).finally(extensionUpdates.reconsider).catch(() => undefined);
 });
 chrome.runtime.onConnect?.addListener?.((port) => {
-  if (extensionUpdates.acceptPort(port)) return;
+  if (extensionUpdates.acceptPort(port)) {
+    const documentId = port.sender?.documentId;
+    if (documentId) port.onDisconnect.addListener(() => {
+      if (activeReplay?.documentId === documentId) activeReplay.controller.abort();
+    });
+    return;
+  }
   acceptRecorderPort(port);
 });
 chrome.tabs.onActivated?.addListener?.((info) => {

@@ -1,0 +1,257 @@
+{
+  "kind": "Browser Control local fixture benchmark",
+  "browser": "156.0.8078.4",
+  "baselineEngine": "scripted-browser-tools",
+  "cases": {
+    "filters": {
+      "replaySetup": {
+        "durationMs": 786,
+        "recordedSteps": 7
+      },
+      "replay": [
+        {
+          "success": true,
+          "durationMs": 401,
+          "steps": 4,
+          "total_tokens": 0
+        },
+        {
+          "success": true,
+          "durationMs": 401,
+          "steps": 4,
+          "total_tokens": 0
+        },
+        {
+          "success": true,
+          "durationMs": 403,
+          "steps": 4,
+          "total_tokens": 0
+        }
+      ],
+      "baseline": [
+        {
+          "success": true,
+          "durationMs": 493,
+          "status": "completed",
+          "calls": [
+            "read",
+            "inspect",
+            "fill",
+            "inspect",
+            "select",
+            "inspect",
+            "check",
+            "inspect",
+            "click"
+          ],
+          "explanation": "Completed the recorded operations.",
+          "modelPayloadBytes": 11778,
+          "estimatedPayloadTokens": 3899
+        },
+        {
+          "success": true,
+          "durationMs": 552,
+          "status": "completed",
+          "calls": [
+            "read",
+            "inspect",
+            "fill",
+            "inspect",
+            "select",
+            "inspect",
+            "check",
+            "inspect",
+            "click"
+          ],
+          "explanation": "Completed the recorded operations.",
+          "modelPayloadBytes": 11778,
+          "estimatedPayloadTokens": 3875
+        },
+        {
+          "success": true,
+          "durationMs": 560,
+          "status": "completed",
+          "calls": [
+            "read",
+            "inspect",
+            "fill",
+            "inspect",
+            "select",
+            "inspect",
+            "check",
+            "inspect",
+            "click"
+          ],
+          "explanation": "Completed the recorded operations.",
+          "modelPayloadBytes": 11778,
+          "estimatedPayloadTokens": 3973
+        }
+      ],
+      "baselineSetup": {
+        "durationMs": 737,
+        "recordedSteps": 8
+      }
+    },
+    "dense": {
+      "replaySetup": {
+        "durationMs": 103,
+        "recordedSteps": 2
+      },
+      "replay": [
+        {
+          "success": true,
+          "durationMs": 377,
+          "steps": 1,
+          "total_tokens": 0
+        },
+        {
+          "success": true,
+          "durationMs": 390,
+          "steps": 1,
+          "total_tokens": 0
+        },
+        {
+          "success": true,
+          "durationMs": 383,
+          "steps": 1,
+          "total_tokens": 0
+        }
+      ],
+      "baseline": [
+        {
+          "success": false,
+          "durationMs": 68,
+          "status": "completed",
+          "calls": [
+            "read",
+            "inspect"
+          ],
+          "explanation": "The standard inspection returned no unique reference for Preview summary.",
+          "modelPayloadBytes": 32355,
+          "estimatedPayloadTokens": 11555
+        },
+        {
+          "success": false,
+          "durationMs": 72,
+          "status": "completed",
+          "calls": [
+            "read",
+            "inspect"
+          ],
+          "explanation": "The standard inspection returned no unique reference for Preview summary.",
+          "modelPayloadBytes": 32355,
+          "estimatedPayloadTokens": 12038
+        },
+        {
+          "success": false,
+          "durationMs": 76,
+          "status": "completed",
+          "calls": [
+            "read",
+            "inspect"
+          ],
+          "explanation": "The standard inspection returned no unique reference for Preview summary.",
+          "modelPayloadBytes": 32355,
+          "estimatedPayloadTokens": 11878
+        }
+      ],
+      "baselineSetup": {
+        "durationMs": 73,
+        "recordedSteps": 2
+      }
+    },
+    "delayed": {
+      "replaySetup": {
+        "durationMs": 914,
+        "recordedSteps": 3
+      },
+      "replay": [
+        {
+          "success": true,
+          "durationMs": 1060,
+          "steps": 2,
+          "total_tokens": 0
+        },
+        {
+          "success": true,
+          "durationMs": 1069,
+          "steps": 2,
+          "total_tokens": 0
+        },
+        {
+          "success": true,
+          "durationMs": 1072,
+          "steps": 2,
+          "total_tokens": 0
+        }
+      ],
+      "baseline": [
+        {
+          "success": true,
+          "durationMs": 1245,
+          "status": "completed",
+          "calls": [
+            "read",
+            "inspect",
+            "click",
+            "inspect",
+            "inspect",
+            "click"
+          ],
+          "explanation": "Completed the recorded operations.",
+          "modelPayloadBytes": 5412,
+          "estimatedPayloadTokens": 1709
+        },
+        {
+          "success": true,
+          "durationMs": 1453,
+          "status": "completed",
+          "calls": [
+            "read",
+            "inspect",
+            "click",
+            "inspect",
+            "inspect",
+            "inspect",
+            "click"
+          ],
+          "explanation": "Completed the recorded operations.",
+          "modelPayloadBytes": 6235,
+          "estimatedPayloadTokens": 2002
+        },
+        {
+          "success": true,
+          "durationMs": 1476,
+          "status": "completed",
+          "calls": [
+            "read",
+            "inspect",
+            "click",
+            "inspect",
+            "inspect",
+            "inspect",
+            "click"
+          ],
+          "explanation": "Completed the recorded operations.",
+          "modelPayloadBytes": 6235,
+          "estimatedPayloadTokens": 1974
+        }
+      ],
+      "baselineSetup": {
+        "durationMs": 907,
+        "recordedSteps": 3
+      }
+    }
+  },
+  "checks": [
+    "Ambiguous controls were untouched.",
+    "An offscreen exact match was scrolled into view and clicked.",
+    "A recorded button changed into a form submitter was blocked.",
+    "Replay stopped after the original tab changed route.",
+    "A concurrent replay was rejected and Stop prevented the next action.",
+    "Replay stopped after the tab reloaded the same URL.",
+    "The logical site grant was required even with Chromium's test host permission.",
+    "The real Chromium side panel ran the saved skill with a new input value.",
+    "Recording, saving, and replay started zero Codex model turns."
+  ]
+}

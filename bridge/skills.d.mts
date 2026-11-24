@@ -29,7 +29,11 @@ export function renderSkillCatalog(enabledSkills: DiscoveredSkill[]): { text: st
 
 export function readSkillInstructions(skills: DiscoveredSkill[], name: string, relativePath?: string): string;
 
-export function writeNamedSkill(root: string, markdown: string): { name: string; description: string };
+export function readSkillReplay(skill: DiscoveredSkill): unknown;
+
+export function readNamedSkillReplay(skills: DiscoveredSkill[], name: string): unknown;
+
+export function writeNamedSkill(root: string, markdown: string, replay?: unknown): { name: string; description: string };
 
 export function deleteNamedSkill(root: string, name: string): { name: string };
 

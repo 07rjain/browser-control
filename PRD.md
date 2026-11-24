@@ -478,6 +478,12 @@ Do not request persistent required `<all_urls>`, `history`, `bookmarks`, `downlo
 - Save `~/.codex-sidebar/skills/<name>/SKILL.md` through the companion, then refresh the existing catalog.
 - Privacy: recordings stay on this computer. Passwords, one-time codes, payment fields, and purchase controls are skipped. Other typed values are omitted unless the user keeps them in review. Saved skills are sent to the model only when a later request matches.
 
+### Local replay for taught skills
+
+- Saving a reviewed, complete single-page recording can also save a versioned action sequence beside its skill document. Supports clicks, text fills with values supplied anew, native selects, and native checkboxes/radios. Recordings that include free-form notes or unsupported actions remain available in chat.
+- Start only from the skill’s Settings entry and bind the whole run to the active tab, document, origin, and pathname. Resolve each role and accessible name locally to a fresh opaque reference. Stop on duplicate targets, missing controls, navigation, or effects that need review. Use the existing site grant, executor, and action limit.
+- Replay displays progress and a Stop button in the sidebar. Closing the originating sidebar stops pending actions. An action already delivered to the page can take effect. Replay saves no supplied input values and sends no model request.
+
 ### Local memory — Automatic memory and incognito chats
 
 Status: user-approved simplification replaces the earlier confirmed-memory release. The main model saves useful user-volunteered facts/preferences directly; there are no approval cards or expiry controls. Automatic background extraction/backfills remain deferred. See [memory implementation plan](docs/MEMORY_IMPLEMENTATION_PLAN.md) and [testing guide](docs/MEMORY_TESTING.md).

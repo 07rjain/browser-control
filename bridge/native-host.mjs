@@ -28,6 +28,8 @@ import {
   writeNamedSkill,
   mergeSkillEnablement,
   readSkillInstructions,
+  readSkillReplay,
+  readNamedSkillReplay,
   remoteSkillEntries,
   renderSkillCatalog,
   skillsDirectory,
@@ -692,7 +694,14 @@ async function answerSkillRead(id, params) {
 }
 
 function publicSkills(catalog) {
-  return catalog.skills.map(({ name, description, enabled }) => ({ name, description, enabled }));
+  return catalog.skills.map((skill) => {
+    const { name, description, enabled } = skill;
+    const fields = readSkillReplay(skill)?.steps.flatMap((step) => step?.kind === "fill" ? [step.label] : []);
+    const replayInputs = fields?.length <= 100 && fields.every((label) => typeof label === "string" && label.length > 0 && label.length <= 79)
+      ? fields
+      : undefined;
+    return { name, description, enabled, replayInputs };
+  });
 }
 
 function answerRecordingOffer(id, params) {
@@ -818,8 +827,10 @@ async function handleRequest(message) {
       invalidateSkillCatalog();
       return { name: removed.name, deleted: true };
     }
+    case "skills.readReplay":
+      return readNamedSkillReplay((await refreshSkillCatalog()).skills, message.params?.name);
     case "skills.save": {
-      const saved = writeNamedSkill(skillsDirectory(sidebarHome), message.params?.markdown);
+      const saved = writeNamedSkill(skillsDirectory(sidebarHome), message.params?.markdown, message.params?.replay);
       invalidateSkillCatalog();
       for (const threadId of threadSkillCatalog.keys()) {
         await syncThreadSkillCatalog(threadId).catch((error) => {

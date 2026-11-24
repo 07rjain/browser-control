@@ -1,20 +1,21 @@
-export {};
+import type { ReplayPageGuard } from "../shared/skill-replay";
 
 type ExecutorCommand =
   | { type: "CODEX_PAGE_EXECUTOR"; action: "PING" }
   | { type: "CODEX_PAGE_EXECUTOR"; action: "TASK_INDICATOR"; active: boolean }
   | { type: "CODEX_PAGE_EXECUTOR"; action: "INSPECT" }
+  | ({ type: "CODEX_PAGE_EXECUTOR"; action: "REPLAY_TARGET" } & ReplayPageGuard)
   | { type: "CODEX_PAGE_EXECUTOR"; action: "DESCRIBE"; snapshotId: string; refId: string }
   | { type: "CODEX_PAGE_EXECUTOR"; action: "REVALIDATE"; snapshotId: string; refId: string }
   | { type: "CODEX_PAGE_EXECUTOR"; action: "POPUP_GUARD_READY"; guardId: string }
-  | { type: "CODEX_PAGE_EXECUTOR"; action: "CLICK"; snapshotId: string; refId: string; popupGuardId?: string; expectedTarget?: string }
-  | { type: "CODEX_PAGE_EXECUTOR"; action: "FILL"; snapshotId: string; refId: string; value: string; mode: "replace" | "append" | "clear" }
-  | { type: "CODEX_PAGE_EXECUTOR"; action: "SELECT"; snapshotId: string; refId: string; value: string }
-  | { type: "CODEX_PAGE_EXECUTOR"; action: "CHECK"; snapshotId: string; refId: string; checked: boolean }
+  | { type: "CODEX_PAGE_EXECUTOR"; action: "CLICK"; snapshotId: string; refId: string; popupGuardId?: string; expectedTarget?: string; replay?: ReplayPageGuard }
+  | { type: "CODEX_PAGE_EXECUTOR"; action: "FILL"; snapshotId: string; refId: string; value: string; mode: "replace" | "append" | "clear"; expectedTarget?: string; replay?: ReplayPageGuard }
+  | { type: "CODEX_PAGE_EXECUTOR"; action: "SELECT"; snapshotId: string; refId: string; value: string; expectedTarget?: string; replay?: ReplayPageGuard }
+  | { type: "CODEX_PAGE_EXECUTOR"; action: "CHECK"; snapshotId: string; refId: string; checked: boolean; expectedTarget?: string; replay?: ReplayPageGuard }
   | { type: "CODEX_PAGE_EXECUTOR"; action: "DRAG"; snapshotId: string; sourceRefId: string; targetRefId: string }
   | { type: "CODEX_PAGE_EXECUTOR"; action: "KEYPRESS"; snapshotId: string; refId: string; key: string; expectedTarget?: string }
   | { type: "CODEX_PAGE_EXECUTOR"; action: "SCROLL"; direction: "up" | "down" | "top" | "bottom"; amount?: number }
-  | { type: "CODEX_PAGE_EXECUTOR"; action: "SCROLL_ELEMENT"; snapshotId: string; refId: string }
+  | { type: "CODEX_PAGE_EXECUTOR"; action: "SCROLL_ELEMENT"; snapshotId: string; refId: string; replay?: ReplayPageGuard }
   | { type: "CODEX_PAGE_EXECUTOR"; action: "SUBMIT"; snapshotId: string; refId: string; expectedTarget?: string };
 
 interface ExecutorGlobal {
@@ -57,6 +58,7 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
   ].join(",");
   const REFERENCED_SELECTOR = `${INTERACTIVE_SELECTOR},${DRAG_SELECTOR}`;
   const POPUP_GUARD_READY_ATTRIBUTE = "data-codex-popup-guard";
+  const documentToken = crypto.randomUUID();
   const refs = new Map<string, { element: Element; fingerprint: string }>();
   let snapshotId = "";
   let snapshotCreatedAt = 0;
@@ -625,10 +627,26 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
     return { readableText: chunks.join(" "), textTruncated: false };
   }
 
-  function inspect() {
+  function beginSnapshot(): void {
     refs.clear();
     snapshotId = crypto.randomUUID();
     snapshotCreatedAt = Date.now();
+  }
+
+  function findReplayTarget({ url, documentToken: expectedDocument, role, label }: ReplayPageGuard): Element | undefined {
+    if (location.href !== url || expectedDocument !== documentToken) throw new Error("The replay page changed or reloaded.");
+    const matches = querySelectorAllDeep(INTERACTIVE_SELECTOR)
+      .filter((element) => element.ownerDocument === document && roleFor(element) === role && labelFor(element) === label && isVisible(element));
+    if (matches.length > 1) throw new Error("More than one visible control matches the recording.");
+    return matches[0];
+  }
+
+  function assertReplayTarget(element: Element, replay?: ReplayPageGuard): void {
+    if (replay && element !== findReplayTarget(replay)) throw new Error("The recorded control changed before execution.");
+  }
+
+  function inspect() {
+    beginSnapshot();
     const prioritizeViewport = (left: Element, right: Element): number => {
       const rank = (element: Element): number => {
         if (inOpenDialog(element) && isInViewport(element)) return 0;
@@ -712,11 +730,19 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
   function handle(command: ExecutorCommand): unknown {
     switch (command.action) {
       case "PING":
-        return { installed: true, url: location.href, origin: location.origin };
+        return { installed: true, url: location.href, origin: location.origin, documentToken };
       case "TASK_INDICATOR":
         return setTaskIndicator(command.active);
       case "INSPECT":
         return inspect();
+      case "REPLAY_TARGET": {
+        const element = findReplayTarget(command);
+        if (!element || (isInViewport(element) && !hasAccessibleHitPoint(element))) return null;
+        beginSnapshot();
+        const refId = "e1";
+        refs.set(refId, { element, fingerprint: fingerprint(element) });
+        return { target: describe(element, refId), inViewport: isInViewport(element) };
+      }
       case "DESCRIBE": {
         const element = assertFresh(command.refId, command.snapshotId);
         return describe(element, command.refId);
@@ -733,7 +759,9 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
           assertInteractable(element);
           if (isSensitive(element)) throw new Error("Browser Control will not interact with sensitive fields.");
           const before = location.href;
+          assertReplayTarget(element, command.replay);
           (element as HTMLElement).focus({ preventScroll: true });
+          assertReplayTarget(element, command.replay);
           assertReviewed(element, command.refId, command.expectedTarget);
           (element as HTMLElement).click();
           return { clicked: true, beforeUrl: before, label: labelFor(element) };
@@ -756,7 +784,10 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
         }
         const current = contentEditable ? element.textContent ?? "" : (element as HTMLInputElement | HTMLTextAreaElement).value;
         const next = command.mode === "clear" ? "" : command.mode === "append" ? current + command.value : command.value;
+        assertReplayTarget(element, command.replay);
         (element as HTMLElement).focus({ preventScroll: true });
+        assertReplayTarget(element, command.replay);
+        assertReviewed(element, command.refId, command.expectedTarget);
         if (contentEditable) setContentEditableValue(element as HTMLElement, next);
         else setNativeValue(element as HTMLInputElement | HTMLTextAreaElement, next);
         const actual = contentEditable ? element.textContent ?? "" : (element as HTMLInputElement | HTMLTextAreaElement).value;
@@ -767,8 +798,15 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
         const element = assertFresh(command.refId, command.snapshotId);
         assertInteractable(element);
         if (!(element instanceof HTMLSelectElement)) throw new Error("The target is not a select control.");
-        const option = Array.from(element.options).find((item) => item.value === command.value || text(item.textContent) === command.value);
-        if (!option || option.disabled) throw new Error("That option is unavailable.");
+        assertReplayTarget(element, command.replay);
+        assertReviewed(element, command.refId, command.expectedTarget);
+        const matches = Array.from(element.options).filter((item) => command.replay
+          ? text(item.textContent) === command.value
+          : item.value === command.value || text(item.textContent) === command.value);
+        const option = matches[0];
+        if (!option || option.disabled || (command.replay && (matches.length !== 1 || option.closest("optgroup[disabled]")))) {
+          throw new Error("That option is unavailable or ambiguous.");
+        }
         element.value = option.value;
         element.dispatchEvent(new Event("input", { bubbles: true }));
         element.dispatchEvent(new Event("change", { bubbles: true }));
@@ -782,6 +820,8 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
           throw new Error("The target is not a checkbox or radio button.");
         }
         if (element.type === "radio" && !command.checked) throw new Error("A radio button cannot be unchecked directly.");
+        assertReplayTarget(element, command.replay);
+        assertReviewed(element, command.refId, command.expectedTarget);
         if (element.checked !== command.checked) element.click();
         if (element.checked !== command.checked) throw new Error("The page rejected the requested checked state.");
         return { checked: element.checked, label: labelFor(element) };
@@ -831,6 +871,7 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
       }
       case "SCROLL_ELEMENT": {
         const element = assertFresh(command.refId, command.snapshotId);
+        assertReplayTarget(element, command.replay);
         element.scrollIntoView({ block: "center", inline: "nearest", behavior: "auto" });
         return { scrolled: true, direction: "element", label: labelFor(element) };
       }

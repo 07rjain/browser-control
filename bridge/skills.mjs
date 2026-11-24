@@ -8,6 +8,8 @@ export const MAX_SKILL_FILE_CHARS = 240_000;
 export const MAX_CATALOG_SKILLS = 40;
 const CATALOG_CHAR_BUDGET = 8_000;
 const MAX_SKILL_DEPTH = 6;
+const REPLAY_FILE = ".replay.json";
+const MAX_REPLAY_FILE_BYTES = 64_000;
 
 export function skillsDirectory(sidebarHome) {
   return join(sidebarHome, "skills");
@@ -193,7 +195,28 @@ function skillDirectorySlug(name) {
   return WINDOWS_RESERVED_SLUG.test(slug) ? `${slug}-skill` : slug;
 }
 
-export function writeNamedSkill(root, markdown) {
+export function readSkillReplay(skill) {
+  if (!skill.enabled) return undefined;
+  try {
+    const directory = realpathSync(skill.directory);
+    const file = join(directory, REPLAY_FILE);
+    const info = lstatSync(file);
+    if (directory !== skill.directory || !info.isFile() || info.isSymbolicLink() || info.size > MAX_REPLAY_FILE_BYTES) return undefined;
+    const { hash, replay } = JSON.parse(readFileSync(file, "utf8"));
+    if (hash !== hashCatalog(readSkillFile(skill)) || replay?.version !== 1 || !Array.isArray(replay.steps)) return undefined;
+    return replay;
+  } catch {
+    return undefined;
+  }
+}
+
+export function readNamedSkillReplay(skills, name) {
+  const replay = readSkillReplay(findNamedSkill(skills, name));
+  if (!replay) throw new Error("This skill has no available local replay. Use it in chat or record it again.");
+  return replay;
+}
+
+export function writeNamedSkill(root, markdown, replay) {
   if (typeof markdown !== "string" || markdown.length === 0) throw new Error("A skill document is required.");
   if (markdown.length > MAX_SKILL_FILE_CHARS) throw new Error("That skill is too long to save.");
   const parsed = parseSkillDocument(markdown);
@@ -220,6 +243,11 @@ export function writeNamedSkill(root, markdown) {
   const tempPath = join(directoryReal, `.skill-draft-${process.pid}`);
   const finalPath = join(directoryReal, "SKILL.md");
   try {
+    if (replay !== undefined) {
+      const sidecar = JSON.stringify({ hash: hashCatalog(markdown), replay });
+      if (Buffer.byteLength(sidecar) > MAX_REPLAY_FILE_BYTES) throw new Error("This replay is too long to save.");
+      writeFileSync(join(directoryReal, REPLAY_FILE), sidecar, { mode: 0o600, flag: "wx" });
+    }
     writeFileSync(tempPath, markdown, { mode: 0o600, flag: "wx" });
     renameSync(tempPath, finalPath);
     const confirmed = parseSkillDocument(readFileSync(finalPath, "utf8"));

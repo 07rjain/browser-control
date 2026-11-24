@@ -17,6 +17,12 @@ import {
 } from "../shared/page-tools";
 import { isSafeHttpUrl } from "../shared/protocol";
 import type { PageTargetDescription } from "./page-policy";
+import type { ReplayPageGuard } from "../shared/skill-replay";
+
+interface ReplayDispatch {
+  target: ReplayPageGuard;
+  signal: AbortSignal;
+}
 
 export class PageControlPermissionRequiredError extends Error {
   readonly originPattern: string;
@@ -215,7 +221,7 @@ async function withPopupClickLock<T>(tabId: number, run: () => Promise<T>): Prom
   }
 }
 
-async function clickWithPopupGuard(ref: ElementRef, taskTabId?: number, expectedTarget?: string): Promise<Record<string, unknown>> {
+async function clickWithPopupGuard(ref: ElementRef, taskTabId?: number, expectedTarget?: string, replay?: ReplayDispatch): Promise<Record<string, unknown>> {
   if (taskTabId !== undefined && ref.tabId !== taskTabId) {
     throw new Error("The page element does not belong to this task's working tab. Inspect the working tab again.");
   }
@@ -233,12 +239,14 @@ async function clickWithPopupGuard(ref: ElementRef, taskTabId?: number, expected
   let result: Record<string, unknown> = {};
   let clickError: unknown;
   try {
+    replay?.signal.throwIfAborted();
     result = await sendExecutor<Record<string, unknown>>(target.tabId, {
       action: "CLICK",
       snapshotId: ref.snapshotId,
       refId: ref.id,
       popupGuardId: guardId,
       ...(expectedTarget ? { expectedTarget } : {}),
+      ...(replay ? { replay: replay.target } : {}),
     });
   } catch (error) {
     clickError = error;
@@ -336,18 +344,20 @@ function assertRefTarget(ref: ElementRef, target: PageTarget): void {
   }
 }
 
-async function withRef<T>(ref: ElementRef, action: string, params?: Record<string, unknown>, taskTabId?: number): Promise<T> {
+async function withRef<T>(ref: ElementRef, action: string, params?: Record<string, unknown>, taskTabId?: number, replay?: ReplayDispatch): Promise<T> {
   if (taskTabId !== undefined && ref.tabId !== taskTabId) {
     throw new Error("The page element does not belong to this task's working tab. Inspect the working tab again.");
   }
   const target = await authorizedTarget(ref.tabId);
   assertRefTarget(ref, target);
   await ensureExecutor(target);
+  replay?.signal.throwIfAborted();
   return sendExecutor<T>(target.tabId, {
     action,
     snapshotId: ref.snapshotId,
     refId: ref.id,
     ...params,
+    ...(replay ? { replay: replay.target } : {}),
   });
 }
 
@@ -378,25 +388,25 @@ export async function describePageTarget(call: PageToolCall, refreshExpired = fa
   return withRef<PageTargetDescription>(args.ref, refreshExpired ? "REVALIDATE" : "DESCRIBE", undefined, taskTabId);
 }
 
-export async function executePageTool(call: PageToolCall, taskTabId?: number, expectedTarget?: string): Promise<unknown> {
+export async function executePageTool(call: PageToolCall, taskTabId?: number, expectedTarget?: string, replay?: ReplayDispatch): Promise<unknown> {
   switch (call.tool) {
     case "inspect":
       return inspectActivePage(call, taskTabId);
     case "click": {
       const args = clickArgumentsSchema.parse(call.arguments);
-      return withPopupClickLock(args.ref.tabId, () => clickWithPopupGuard(args.ref, taskTabId, expectedTarget));
+      return withPopupClickLock(args.ref.tabId, () => clickWithPopupGuard(args.ref, taskTabId, expectedTarget, replay));
     }
     case "fill": {
       const args = fillArgumentsSchema.parse(call.arguments);
-      return withRef(args.ref, "FILL", { value: args.value, mode: args.mode }, taskTabId);
+      return withRef(args.ref, "FILL", { value: args.value, mode: args.mode, expectedTarget }, taskTabId, replay);
     }
     case "select": {
       const args = selectArgumentsSchema.parse(call.arguments);
-      return withRef(args.ref, "SELECT", { value: args.value }, taskTabId);
+      return withRef(args.ref, "SELECT", { value: args.value, expectedTarget }, taskTabId, replay);
     }
     case "check": {
       const args = checkArgumentsSchema.parse(call.arguments);
-      return withRef(args.ref, "CHECK", { checked: args.checked }, taskTabId);
+      return withRef(args.ref, "CHECK", { checked: args.checked, expectedTarget }, taskTabId, replay);
     }
     case "drag": {
       const args = dragArgumentsSchema.parse(call.arguments);
@@ -420,7 +430,7 @@ export async function executePageTool(call: PageToolCall, taskTabId?: number, ex
     }
     case "scroll": {
       const args = scrollArgumentsSchema.parse(call.arguments);
-      if (args.direction === "element") return withRef(elementRefSchema.parse(args.ref), "SCROLL_ELEMENT", undefined, taskTabId);
+      if (args.direction === "element") return withRef(elementRefSchema.parse(args.ref), "SCROLL_ELEMENT", undefined, taskTabId, replay);
       const target = await authorizedTarget(taskTabId);
       await ensureExecutor(target);
       return sendExecutor(target.tabId, { action: "SCROLL", direction: args.direction, amount: args.amount });
@@ -453,6 +463,25 @@ export async function executePageTool(call: PageToolCall, taskTabId?: number, ex
       return { ...result, url: tab.url ?? "", title: tab.title ?? "", status: tab.status ?? "unknown" };
     }
   }
+}
+
+export async function replayDocumentToken(tabId: number, url: string): Promise<string> {
+  const page = await authorizedTarget(tabId);
+  if (page.url !== url) throw new Error("The replay page changed.");
+  await ensureExecutor(page);
+  const ping = await sendExecutor<{ url: string; documentToken: string }>(tabId, { action: "PING" });
+  if (ping.url !== url || !ping.documentToken) throw new Error("The replay page changed or reloaded.");
+  return ping.documentToken;
+}
+
+export async function locateReplayTarget(tabId: number, guard: ReplayPageGuard): Promise<{ ref: ElementRef; target: PageTargetDescription; inViewport: boolean } | null> {
+  const page = await authorizedTarget(tabId);
+  if (page.url !== guard.url) throw new Error("The replay page changed.");
+  await ensureExecutor(page);
+  const match = await sendExecutor<{ target: PageTargetDescription; inViewport: boolean } | null>(tabId, { action: "REPLAY_TARGET", ...guard });
+  if (!match) return null;
+  const { target, inViewport } = match;
+  return { target, inViewport, ref: { id: target.refId, snapshotId: target.snapshotId, origin: page.origin, tabId } };
 }
 
 export async function currentControlOrigin(tabId: number): Promise<{ tabId: number; origin: string; originPattern: string }> {

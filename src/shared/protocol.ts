@@ -3,6 +3,7 @@ import { conversationSnapshotSchema } from "./conversation-state";
 import { attachmentOperationSchema } from "./attachments";
 import { memoryWriteSchema } from "./memory";
 import { chatSettingsSchema } from "./chat-settings";
+import { replayValuesSchema } from "./skill-replay";
 
 export const pageAttachmentSchema = z.object({
   title: z.string().max(500),
@@ -126,6 +127,8 @@ export const uiRequestSchema = z.discriminatedUnion("type", [
     keepExample: z.object({ stepId: z.string().uuid(), keep: z.boolean() }).optional(),
   }),
   requestBase.extend({ type: z.literal("RECORDING_SAVE") }),
+  requestBase.extend({ type: z.literal("SKILL_REPLAY_RUN"), runId: z.uuid(), name: z.string().min(1).max(100), values: replayValuesSchema }),
+  requestBase.extend({ type: z.literal("SKILL_REPLAY_STOP"), runId: z.uuid() }),
   requestBase.extend({
     type: z.literal("CONVERSATION_SAVE"),
     snapshot: conversationSnapshotSchema,
@@ -137,6 +140,7 @@ export const sidebarSkillSchema = z.object({
   name: z.string().min(1).max(100),
   description: z.string().min(1).max(500),
   enabled: z.boolean(),
+  replayInputs: z.array(z.string().min(1).max(79)).max(100).optional(),
 });
 
 export type SidebarSkill = z.infer<typeof sidebarSkillSchema>;
