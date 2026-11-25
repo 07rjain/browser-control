@@ -98,6 +98,19 @@ input.on("line", (line) => {
       appendFileSync(join(process.env.CODEX_SIDEBAR_HOME, "benchmark-turns.log"), turnId + "\n");
       send({ id, result: { turn: { id: turnId } } });
       send({ method: "turn/started", params: { threadId: params.threadId, turn: { id: turnId } } });
+      if (params.outputSchema?.properties?.choice) {
+        const evidence = JSON.parse(params.input[0].text);
+        const match = evidence.buttons.find(({ text }) => ["Apply filters", "Find matches", "Finish lookup"].includes(text));
+        const finish = () => {
+          send({ method: "item/completed", params: { threadId: params.threadId, turnId, item: {
+            type: "agentMessage", text: JSON.stringify({ choice: match?.number ?? 0 }),
+          } } });
+          send({ method: "turn/completed", params: { threadId: params.threadId, turn: { id: turnId, status: "completed" } } });
+        };
+        if (match?.text === "Finish lookup") setTimeout(finish, 1_500);
+        else finish();
+        return;
+      }
       void runTurn(params.threadId, turnId, params.input.map((item) => item.text).join("\n"));
       return;
     }

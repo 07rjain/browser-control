@@ -21,6 +21,7 @@ import { describeReviewSupport, type ReviewSupport } from "../shared/companion-s
 import AutoReviewSupport from "./AutoReviewSupport";
 import { IDLE_RECORDING_VIEW, MAX_RECORDING_STEPS, MAX_SKILL_DOCUMENT_CHARS, recordingStepSummary, type RecordingView } from "../shared/skill-recording";
 import type { ReplayResult } from "../shared/skill-replay";
+import { mcpParameterName, SKILL_MCP_PORT, type SkillMcpSetup } from "../shared/skill-mcp";
 import { skillRecordingOfferEventSchema, skillRecordingOfferSchema } from "../shared/skill-offer";
 import { COMPANION_INSTALL_COMMAND, isLegacyThreadError, isMissingNativeHost, isWorkspaceRoutingTimeout, WORKSPACE_ROUTING_TIMEOUT_MESSAGE } from "../shared/companion-setup";
 import { requiresSignIn } from "../shared/auth-recovery";
@@ -388,6 +389,12 @@ export default function App() {
   const [forkingMessageId, setForkingMessageId] = useState<string | null>(null);
   const [taughtSkills, setTaughtSkills] = useState<SidebarSkill[]>([]);
   const [replayForm, setReplayForm] = useState<string | null>(null);
+  const [mcpForm, setMcpForm] = useState<string | null>(null);
+  const [mcpConnecting, setMcpConnecting] = useState(false);
+  const [mcpActive, setMcpActive] = useState<{ id: string; tool: string; name: string } | null>(null);
+  const mcpSessionRef = useRef<string | undefined>(undefined);
+  const mcpPortRef = useRef<chrome.runtime.Port | null>(null);
+  const cancelMcpSetupRef = useRef<(() => void) | null>(null);
   const [replayStatus, setReplayStatus] = useState<{
     runId: string;
     name: string;
@@ -395,7 +402,13 @@ export default function App() {
     total?: number;
     status: ReplayResult["status"] | "running";
     reason?: string;
+    mcpSessionId?: string;
   } | null>(null);
+  const markMcpStopped = useCallback((sessionId: string | undefined) => {
+    if (!sessionId) return;
+    setReplayStatus((status) => status?.mcpSessionId === sessionId && status.status === "running"
+      ? { ...status, status: "stopped", reason: "The local MCP connection closed." } : status);
+  }, []);
   const replayRunning = replayStatus?.status === "running";
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -796,6 +809,30 @@ export default function App() {
           }
           break;
         }
+        case "skill.mcpClosed": {
+          const data = message.data as { sessionId?: string } | undefined;
+          if (data?.sessionId && data.sessionId === mcpSessionRef.current) {
+            markMcpStopped(data.sessionId);
+            mcpSessionRef.current = undefined;
+            mcpPortRef.current?.disconnect();
+            mcpPortRef.current = null;
+            setMcpActive(null);
+          }
+          break;
+        }
+        case "skill.mcpRun": {
+          const run = message.data as { sessionId: string; runId: string; name: string; status: string; repaired?: boolean; reason?: string } | undefined;
+          if (!run || run.sessionId !== mcpSessionRef.current) break;
+          setReplayStatus((status) => {
+            const base = status?.runId === run.runId ? status : { runId: run.runId, name: run.name, completed: 0, mcpSessionId: run.sessionId };
+            if (run.status === "running" || run.status === "repairing") {
+              return { ...base, status: "running", reason: run.status === "repairing" ? "Checking a replacement for the missing button." : undefined };
+            }
+            return { ...base, status: run.status === "completed" ? "completed" : "blocked",
+              reason: run.repaired ? "Verified and saved a repaired version." : run.reason };
+          });
+          break;
+        }
         case "skill.replayProgress": {
           const progress = message.data as { runId?: string; completed?: number; total?: number } | undefined;
           const { runId, completed, total } = progress ?? {};
@@ -958,7 +995,7 @@ export default function App() {
     };
     chrome.runtime.onMessage.addListener(listener);
     return () => chrome.runtime.onMessage.removeListener(listener);
-  }, [refreshAccount, refreshSkills, requireSignIn, showCompletionNotice]);
+  }, [markMcpStopped, refreshAccount, refreshSkills, requireSignIn, showCompletionNotice]);
 
   const signIn = async () => {
     if (authActionPendingRef.current) return;
@@ -1206,6 +1243,57 @@ export default function App() {
     if (!choices.has(autoReview.model)) choices.set(autoReview.model, { id: autoReview.model, name: `${autoReview.model} · Unavailable` });
     return [...choices.values()];
   }, [autoReview.model, models]);
+
+  const disconnectMcp = () => {
+    cancelMcpSetupRef.current?.();
+    cancelMcpSetupRef.current = null;
+    markMcpStopped(mcpSessionRef.current);
+    mcpSessionRef.current = undefined;
+    mcpPortRef.current?.disconnect();
+    mcpPortRef.current = null;
+    setMcpActive(null);
+  };
+
+  const enableMcp = async (setup: SkillMcpSetup) => {
+    if (mcpPortRef.current) return;
+    setSkillsError(null);
+    setMcpConnecting(true);
+    try {
+      const port = chrome.runtime.connect({ name: SKILL_MCP_PORT });
+      mcpPortRef.current = port;
+      const session = await new Promise<{ id: string; tool: string }>((resolve, reject) => {
+        cancelMcpSetupRef.current = () => reject(new DOMException("Stopped testing the example.", "AbortError"));
+        port.onMessage.addListener((reply: UiResponse) => {
+          if (reply.ok) resolve(reply.data as { id: string; tool: string });
+          else reject(new Error(reply.error));
+        });
+        port.onDisconnect.addListener(() => {
+          const detail = chrome.runtime.lastError?.message ?? "The local MCP connection closed.";
+          if (mcpPortRef.current === port) {
+            markMcpStopped(mcpSessionRef.current);
+            mcpPortRef.current = null;
+            mcpSessionRef.current = undefined;
+            setMcpActive(null);
+          }
+          reject(new Error(detail));
+        });
+        port.postMessage(setup);
+      });
+      if (mcpPortRef.current !== port) return;
+      mcpSessionRef.current = session.id;
+      setMcpActive({ ...session, name: setup.name });
+      setMcpForm(null);
+      setMenuOpen(false);
+    } catch (cause) {
+      disconnectMcp();
+      if (!(cause instanceof DOMException && cause.name === "AbortError")) {
+        setSkillsError(cause instanceof Error ? cause.message : "The example could not be verified.");
+      }
+    } finally {
+      cancelMcpSetupRef.current = null;
+      setMcpConnecting(false);
+    }
+  };
 
   const runReplay = async (name: string, values: string[]) => {
     const runId = crypto.randomUUID();
@@ -2096,9 +2184,42 @@ export default function App() {
                         ) : (
                           <button type="button" className="secondary-button" disabled={streaming || recordingActive || replayRunning}
                             aria-label={`Replay ${skill.name}`}
-                            onClick={() => skill.replayInputs?.length ? setReplayForm(skill.name) : void runReplay(skill.name, [])}>
+                            onClick={() => { setMcpForm(null); if (skill.replayInputs?.length) setReplayForm(skill.name); else void runReplay(skill.name, []); }}>
                             Replay in current tab
                           </button>
+                        )
+                      )}
+                      {skill.enabled && skill.mcpEligible && (
+                        mcpForm === skill.name ? (
+                          <form className="skill-replay-fields mcp-skill-form" aria-label={`Enable local tool for ${skill.name}`} onSubmit={(event) => {
+                            event.preventDefault();
+                            const fields = new FormData(event.currentTarget);
+                            void enableMcp({
+                              name: skill.name, tool: String(fields.get("tool")), outputLabel: String(fields.get("output")),
+                              example: fields.getAll("example").map(String), readOnly: true,
+                            });
+                          }}>
+                            <p>Open the recorded page. The tool stays available while this sidebar is open on that page.</p>
+                            <label>Tool name<input name="tool" defaultValue={mcpParameterName(skill.name, "browser_skill")} pattern="[a-z][a-z0-9_]{0,47}" required /></label>
+                            <label>Results region name<input name="output" maxLength={79} required /></label>
+                            <p>Use the accessible name of a results status or output on the page. Its text must include each input value.</p>
+                            {skill.replayInputs?.map((label, fieldIndex) => (
+                              <label key={fieldIndex}>Example for {label}<input name="example" maxLength={120} required /></label>
+                            ))}
+                            <label className="toggle-row">
+                              <span>This skill only looks up information. Codex can check button names if the saved button goes missing.</span>
+                              <input type="checkbox" aria-label="Confirm this skill is read-only" required />
+                            </label>
+                            <div className="recording-actions">
+                              <button className="secondary-button" type="button" onClick={() => { if (mcpConnecting) disconnectMcp(); setMcpForm(null); }}>Cancel</button>
+                              <button className="primary-button" type="submit" disabled={mcpConnecting || streaming || recordingActive || replayRunning}>
+                                {mcpConnecting ? "Testing example…" : "Test and enable"}
+                              </button>
+                            </div>
+                          </form>
+                        ) : (
+                          <button className="secondary-button" type="button" disabled={Boolean(mcpActive) || mcpConnecting || streaming || recordingActive || replayRunning}
+                            onClick={() => { setReplayForm(null); setMcpForm(skill.name); }}>Use as local MCP tool</button>
                         )
                       )}
                         <button
@@ -2281,6 +2402,12 @@ export default function App() {
       </div>
 
       <footer className="composer-wrap">
+        {mcpActive && (
+          <div className="mcp-skill-connection" role="status">
+            <span>Local MCP <code>{mcpActive.tool}</code></span>
+            <button className="secondary-button" type="button" onClick={disconnectMcp}>Disconnect</button>
+          </div>
+        )}
         {replayStatus && (
           <section className="recording-panel" aria-label="Skill replay">
             <div role="status">
@@ -2288,7 +2415,7 @@ export default function App() {
               <p>{replayStatus.status === "running" ? "Replaying in the current tab" : replayStatus.status === "completed" ? "Replay complete" : replayStatus.status === "stopped" ? "Replay stopped" : "Replay blocked"}
                 {replayStatus.total !== undefined && ` · ${replayStatus.completed} of ${replayStatus.total} steps completed`}
               </p>
-              {replayStatus.reason && <p>{replayStatus.reason}{replayStatus.completed > 0 ? " Check completed changes before running again." : ""}</p>}
+              {replayStatus.reason && <p>{replayStatus.reason}{(replayStatus.status === "blocked" || replayStatus.status === "stopped") && replayStatus.completed > 0 ? " Check completed changes before running again." : ""}</p>}
             </div>
             <div className="recording-actions">
               {replayRunning ? <button type="button" className="secondary-button"

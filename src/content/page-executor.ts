@@ -1,10 +1,13 @@
-import type { ReplayPageGuard } from "../shared/skill-replay";
+import type { ReplayDocument, ReplayPageGuard } from "../shared/skill-replay";
 
 type ExecutorCommand =
   | { type: "CODEX_PAGE_EXECUTOR"; action: "PING" }
   | { type: "CODEX_PAGE_EXECUTOR"; action: "TASK_INDICATOR"; active: boolean }
   | { type: "CODEX_PAGE_EXECUTOR"; action: "INSPECT" }
   | ({ type: "CODEX_PAGE_EXECUTOR"; action: "REPLAY_TARGET" } & ReplayPageGuard)
+  | ({ type: "CODEX_PAGE_EXECUTOR"; action: "REPLAY_BUTTONS" } & ReplayDocument)
+  | ({ type: "CODEX_PAGE_EXECUTOR"; action: "REPLAY_OUTPUT_BEGIN"; label: string } & ReplayDocument)
+  | ({ type: "CODEX_PAGE_EXECUTOR"; action: "REPLAY_OUTPUT_READ" | "REPLAY_OUTPUT_END" } & ReplayDocument)
   | { type: "CODEX_PAGE_EXECUTOR"; action: "DESCRIBE"; snapshotId: string; refId: string }
   | { type: "CODEX_PAGE_EXECUTOR"; action: "REVALIDATE"; snapshotId: string; refId: string }
   | { type: "CODEX_PAGE_EXECUTOR"; action: "POPUP_GUARD_READY"; guardId: string }
@@ -60,6 +63,13 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
   const POPUP_GUARD_READY_ATTRIBUTE = "data-codex-popup-guard";
   const documentToken = crypto.randomUUID();
   const refs = new Map<string, { element: Element; fingerprint: string }>();
+  let outputWatch: {
+    label: string;
+    startingNode: HTMLElement | undefined;
+    changed: boolean;
+    observer: MutationObserver;
+    timer: ReturnType<typeof setTimeout>;
+  } | undefined;
   let snapshotId = "";
   let snapshotCreatedAt = 0;
   let taskIndicatorHost: HTMLDivElement | null = null;
@@ -633,8 +643,13 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
     snapshotCreatedAt = Date.now();
   }
 
-  function findReplayTarget({ url, documentToken: expectedDocument, role, label }: ReplayPageGuard): Element | undefined {
+  function assertReplayDocument({ url, documentToken: expectedDocument }: ReplayDocument): void {
     if (location.href !== url || expectedDocument !== documentToken) throw new Error("The replay page changed or reloaded.");
+  }
+
+  function findReplayTarget(guard: ReplayPageGuard): Element | undefined {
+    assertReplayDocument(guard);
+    const { role, label } = guard;
     const matches = querySelectorAllDeep(INTERACTIVE_SELECTOR)
       .filter((element) => element.ownerDocument === document && roleFor(element) === role && labelFor(element) === label && isVisible(element));
     if (matches.length > 1) throw new Error("More than one visible control matches the recording.");
@@ -643,6 +658,49 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
 
   function assertReplayTarget(element: Element, replay?: ReplayPageGuard): void {
     if (replay && element !== findReplayTarget(replay)) throw new Error("The recorded control changed before execution.");
+  }
+
+  function replayButtons(): string[] {
+    const labels = new Map<string, number>();
+    for (const element of document.querySelectorAll("button")) {
+      if (!isVisible(element) || element.disabled || element.form || isSensitive(element)) continue;
+      const label = labelFor(element);
+      if (label && label.length < 80) labels.set(label, (labels.get(label) ?? 0) + 1);
+    }
+    return [...labels].filter(([, count]) => count === 1).map(([label]) => label).slice(0, 25);
+  }
+
+  function replayOutput(label: string): HTMLElement | undefined {
+    const matches = Array.from(document.querySelectorAll<HTMLElement>("output, [role='status']"))
+      .filter((element) => labelFor(element) === label && isVisible(element) && !isSensitive(element));
+    if (matches.length > 1) throw new Error("More than one results region has the configured name.");
+    return matches[0];
+  }
+
+  function endOutputWatch(): void {
+    if (!outputWatch) return;
+    outputWatch.observer.disconnect();
+    clearTimeout(outputWatch.timer);
+    outputWatch = undefined;
+  }
+
+  function beginOutputWatch(label: string): void {
+    endOutputWatch();
+    const startingNode = replayOutput(label);
+    const observer = new MutationObserver((records) => {
+      if (outputWatch && startingNode && records.some(({ target }) => startingNode.contains(target))) outputWatch.changed = true;
+    });
+    observer.observe(document.documentElement, { childList: true, characterData: true, subtree: true });
+    outputWatch = { label, startingNode, changed: false, observer, timer: setTimeout(endOutputWatch, 10_000) };
+  }
+
+  function readOutputWatch(): string | null {
+    if (!outputWatch) return null;
+    const output = replayOutput(outputWatch.label);
+    if (!output || (outputWatch.startingNode === output && !outputWatch.changed)) return null;
+    const text = output.innerText.replace(/\s+/g, " ").trim();
+    if (text.length > 4_000) throw new Error("The results region is too large to return.");
+    return text || null;
   }
 
   function inspect() {
@@ -743,6 +801,20 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
         refs.set(refId, { element, fingerprint: fingerprint(element) });
         return { target: describe(element, refId), inViewport: isInViewport(element) };
       }
+      case "REPLAY_BUTTONS":
+        assertReplayDocument(command);
+        return replayButtons();
+      case "REPLAY_OUTPUT_BEGIN":
+        assertReplayDocument(command);
+        beginOutputWatch(command.label);
+        return true;
+      case "REPLAY_OUTPUT_READ":
+        assertReplayDocument(command);
+        return readOutputWatch();
+      case "REPLAY_OUTPUT_END":
+        assertReplayDocument(command);
+        endOutputWatch();
+        return true;
       case "DESCRIBE": {
         const element = assertFresh(command.refId, command.snapshotId);
         return describe(element, command.refId);

@@ -484,6 +484,12 @@ Do not request persistent required `<all_urls>`, `history`, `bookmarks`, `downlo
 - Start only from the skill’s Settings entry and bind the whole run to the active tab, document, origin, and pathname. Resolve each role and accessible name locally to a fresh opaque reference. Stop on duplicate targets, missing controls, navigation, or effects that need review. Use the existing site grant, executor, and action limit.
 - Replay displays progress and a Stop button in the sidebar. Closing the originating sidebar stops pending actions. An action already delivered to the page can take effect. Replay saves no supplied input values and sends no model request.
 
+### Local MCP for taught skills
+
+- Let the user test and explicitly enable one recorded lookup in Skills settings. Publish a typed tool for a local MCP client while the originating sidebar and linked document remain open. Inputs come from recorded text fields. The response contains the verified result text and replay revision.
+- At run time, require a fresh update of the named results region containing the requested input values. Use the existing site permissions, browser action budget, and cancellation.
+- If the final button disappears, ask Codex to pick a replacement from bounded visible button names. Compare the existing example and verify the caller’s input before saving a new revision. Persist only the validated button change. The tool remains scoped to lookup workflows and the linked tab.
+
 ### Local memory — Automatic memory and incognito chats
 
 Status: user-approved simplification replaces the earlier confirmed-memory release. The main model saves useful user-volunteered facts/preferences directly; there are no approval cards or expiry controls. Automatic background extraction/backfills remain deferred. See [memory implementation plan](docs/MEMORY_IMPLEMENTATION_PLAN.md) and [testing guide](docs/MEMORY_TESTING.md).

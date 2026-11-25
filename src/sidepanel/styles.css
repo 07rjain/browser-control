@@ -248,6 +248,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .skill-row .toggle-row { padding: 0; }
 .skill-replay-fields { display: grid; gap: 8px; }
 .skill-replay-fields label { font-size: 11px; }
+.mcp-skill-form { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--border); }
+.mcp-skill-form .toggle-row { align-items: start; }
+.mcp-skill-connection { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; color: var(--muted); font-size: 11px; }
+.mcp-skill-connection code { color: var(--text); overflow-wrap: anywhere; }
 .menu-card .skill-replay-fields input { box-sizing: border-box; margin-top: 4px; }
 .record-start { display: grid; gap: 6px; }
 .composer-record { margin: 0 0 8px; padding: 10px 11px; border: 1px solid var(--border); border-radius: 13px; background: var(--panel-solid); }

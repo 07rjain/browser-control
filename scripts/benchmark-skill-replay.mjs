@@ -1,6 +1,8 @@
 /* global chrome, document, window */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 import { createServer } from "node:http";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -12,6 +14,7 @@ import { chromium } from "playwright";
 const baselineDirectory = process.env.BROWSER_CONTROL_BENCH_BASELINE;
 const live = process.argv.includes("--live");
 const verifyUi = process.argv.includes("--verify-ui");
+const verifyMcp = process.argv.includes("--verify-mcp");
 const baselineOnly = process.argv.includes("--baseline-only");
 const sampleCount = Number(process.env.BROWSER_CONTROL_BENCH_SAMPLES ?? 3);
 assert.ok(Number.isInteger(sampleCount) && sampleCount > 0 && sampleCount <= 10);
@@ -97,7 +100,7 @@ const server = createServer((request, response) => {
   response.setHeader("Content-Type", "text/html; charset=utf-8");
   response.end(`<!doctype html><meta charset="utf-8"><title>Browser Control benchmark | ${url.pathname.slice(1)}</title>
     <style>body { font: 15px system-ui; } .grid { display:grid; grid-template-columns:repeat(8, minmax(0, 1fr)); gap:4px; } button { white-space:nowrap; }</style>
-    <h1>Local workflow fixture</h1><output id="result"></output>${fixture(url)}`);
+    <h1>Local workflow fixture</h1><output id="result" aria-label="Dashboard results"></output>${fixture(url)}`);
 });
 await new Promise((listen) => server.listen(0, "127.0.0.1", listen));
 const origin = `http://127.0.0.1:${server.address().port}`;
@@ -263,6 +266,122 @@ async function withExtension(directory, useAuth, run) {
   }
 }
 
+function mcpClient(home) {
+  const module = new URL("../bridge/skill-mcp.mjs", import.meta.url).href;
+  const child = spawn(process.execPath, ["--input-type=module", "-e",
+    `import {serveSkillMcp} from ${JSON.stringify(module)}; serveSkillMcp(process.argv[1]);`, home]);
+  const lines = createInterface({ input: child.stdout });
+  const pending = new Map();
+  let next = 0;
+  lines.on("line", (line) => {
+    const reply = JSON.parse(line);
+    pending.get(reply.id)?.(reply);
+  });
+  function request(method, params) {
+    const id = ++next;
+    return new Promise((resolveRequest, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`MCP ${method} timed out.`));
+      }, 55_000);
+      pending.set(id, (reply) => {
+        clearTimeout(timer);
+        pending.delete(id);
+        if (reply.error) reject(new Error(reply.error.message));
+        else resolveRequest(reply.result);
+      });
+      child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+    });
+  }
+  return { request, close: () => child.stdin.end() };
+}
+
+async function verifyMcpRepair({ home, page, panel, open }) {
+  await open("filters");
+  const settings = () => panel.waitFor(`document.querySelector('[aria-label="Open settings"]')`);
+  await settings();
+  await panel.evaluate(`document.querySelector('[aria-label="Open settings"]').click()`);
+  await panel.waitFor(`[...document.querySelectorAll('[role="tab"]')].some(tab => tab.textContent.trim() === "Skills")`);
+  await panel.evaluate(`[...document.querySelectorAll('[role="tab"]')].find(tab => tab.textContent.trim() === "Skills").click()`);
+  await panel.waitFor(`[...document.querySelectorAll("button")].some(button => button.textContent === "Use as local MCP tool")`);
+  await panel.evaluate(`[...document.querySelectorAll("button")].find(button => button.textContent === "Use as local MCP tool").click()`);
+  await panel.waitFor(`document.querySelector('form[aria-label="Enable local tool for Show test dashboard results"]')`);
+  await panel.evaluate(`(() => {
+    const form = document.querySelector('form[aria-label="Enable local tool for Show test dashboard results"]');
+    form.elements.tool.value = "lookup_dashboard";
+    form.elements.output.value = "Dashboard results";
+    form.elements.example.value = "Nora";
+    form.querySelector('[type="checkbox"]').checked = true;
+    form.requestSubmit();
+  })()`);
+  try {
+    await panel.waitFor(`document.querySelector(".mcp-skill-connection")?.textContent.includes("lookup_dashboard")`, 15_000);
+  } catch {
+    const details = await panel.evaluate(`document.body.innerText`);
+    throw new Error(`The MCP tool could not be enabled. ${details}`);
+  }
+  const client = mcpClient(home);
+  const turnsFile = join(home, "benchmark-turns.log");
+  const modelTurns = () => existsSync(turnsFile) ? readFileSync(turnsFile, "utf8").trim().split("\n").length : 0;
+  const call = (customer) => client.request("tools/call", { name: "lookup_dashboard", arguments: { customer } });
+  try {
+    const initialized = await client.request("initialize", { protocolVersion: "2025-11-25" });
+    assert.equal(initialized.serverInfo.name, "browser-control-skills");
+    const listing = await client.request("tools/list");
+    assert.equal(listing.tools.length, 1);
+    assert.deepEqual(listing.tools[0].inputSchema.required, ["customer"]);
+    const descriptor = readdirSync(home).find((file) => file.startsWith(".skill-mcp-"));
+    const { port } = JSON.parse(readFileSync(join(home, descriptor), "utf8"));
+    const unauthorized = await fetch(`http://127.0.0.1:${port}/rpc`, { method: "POST", body: '{"method":"tools/list"}' });
+    assert.equal(unauthorized.status, 404);
+
+    assert.deepEqual((await call("Morgan")).structuredContent, { result: cases.filters.expected, revision: 1, repaired: false });
+    assert.equal(modelTurns(), 0);
+
+    await page.getByRole("button", { name: "Show results" }).evaluate((button) => { button.textContent = "Apply filters"; });
+    assert.deepEqual((await call("Morgan")).structuredContent, { result: cases.filters.expected, revision: 2, repaired: true });
+    assert.equal(modelTurns(), 1);
+    assert.deepEqual((await call("Ravi")).structuredContent, { result: "Ravi | In progress | compact", revision: 2, repaired: false });
+    assert.equal(modelTurns(), 1);
+    const revision = join(home, "skills", "show-test-dashboard-results", ".replay-v2.json");
+    assert.equal(JSON.parse(readFileSync(revision, "utf8")).replay.steps.at(-1).label, "Apply filters");
+
+    await page.getByRole("button", { name: "Apply filters" }).evaluate((button) => {
+      button.textContent = "Find matches";
+      button.onclick = () => { document.getElementById("result").textContent = "Nora | Incorrect output"; };
+    });
+    const rejected = await call("Morgan");
+    assert.equal(rejected.isError, true);
+    assert.match(rejected.content[0].text, /verified example/);
+    assert.ok(!existsSync(join(home, "skills", "show-test-dashboard-results", ".replay-v3.json")));
+    assert.equal(modelTurns(), 2);
+    const invalid = await client.request("tools/call", { name: "lookup_dashboard", arguments: { extra: "test" } });
+    assert.equal(invalid.isError, true);
+    assert.equal(modelTurns(), 2);
+
+    await page.getByRole("button", { name: "Find matches" }).evaluate((button) => {
+      button.textContent = "Finish lookup";
+      button.onclick = () => { document.getElementById("result").textContent = "Unexpected late action"; };
+    });
+    const canceled = call("Morgan");
+    void canceled.catch(() => undefined);
+    await panel.waitFor(`document.querySelector('[aria-label="Skill replay"]')?.textContent.includes("Checking a replacement")`);
+    await panel.evaluate(`[...document.querySelectorAll("button")].find(button => button.textContent === "Disconnect").click()`);
+    assert.equal((await canceled).isError, true);
+    await panel.waitFor(`!document.querySelector(".mcp-skill-connection")`);
+    assert.deepEqual(await client.request("tools/list"), { tools: [] });
+    await delay(1_600);
+    assert.ok(!existsSync(join(home, "skills", "show-test-dashboard-results", ".replay-v3.json")));
+    assert.notEqual(await page.locator("#result").textContent(), "Unexpected late action");
+    assert.equal(await panel.evaluate(`[...document.querySelectorAll("button")].some(button => button.textContent === "Stop replay")`), false);
+    report.checks.push("Local MCP verified the example, returned revision 1, saved one repair on DOM drift, and reused revision 2 without another model turn.");
+    report.checks.push("The MCP tool rejected an incorrect repair, rejected invalid inputs, required local authorization, and ignored a late model response after disconnect.");
+    console.log("PASS MCP: initial call, renamed-button repair, persisted fast path, incorrect repair rejection, and disconnect.");
+  } finally {
+    client.close();
+  }
+}
+
 function tokensFor(home, threadId) {
   const sessions = join(home, "sessions");
   if (!existsSync(sessions)) return null;
@@ -381,6 +500,10 @@ try {
     }
     assert.ok(!existsSync(join(home, "benchmark-turns.log")), "Recording and replay started a Codex model turn.");
     report.checks.push("Recording, saving, and replay started zero Codex model turns.");
+    if (verifyMcp) {
+      await worker.evaluate((site) => chrome.storage.local.set({ codexSidebarTaskControlOrigins: [site + "/*"] }), origin);
+      await verifyMcpRepair({ home, page, panel, open });
+    }
     writeReport();
   });
 

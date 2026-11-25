@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { discoverSkillsOnDisk, readNamedSkillReplay, writeNamedSkill } from "../bridge/skills.mjs";
+import { discoverSkillsOnDisk, readNamedSkillReplay, readNamedSkillReplayRecord, reviseSkillReplay, writeNamedSkill } from "../bridge/skills.mjs";
 import { compileSkillReplay } from "../src/shared/skill-replay";
 import { withRecorderLocation, type StoredRecordingStep } from "../src/shared/skill-recording";
 
@@ -53,4 +53,28 @@ describe("recording replay", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it("publishes a replacement final button as a separate revision and rejects stale updates", () => {
+    const root = mkdtempSync(join(tmpdir(), "browser-control-skill-revision-"));
+    const original = compileSkillReplay({ steps: [start, fill, click], notes: "", truncated: false });
+    try {
+      writeNamedSkill(root, "---\nname: Filters\ndescription: Show filters.\n---\nClick the button.\n", original);
+      const { skills } = discoverSkillsOnDisk(root);
+      const { hash, revision } = readNamedSkillReplayRecord(skills, "Filters");
+      const request = { name: "Filters", revision, hash, oldLabel: "Show results", label: "Apply filters" };
+      expect(reviseSkillReplay(skills, request)).toEqual({ revision: 2 });
+      expect(readNamedSkillReplayRecord(skills, "Filters")).toMatchObject({
+        revision: 2, replay: { steps: [
+          { kind: "fill", label: "Customer" },
+          { kind: "click", label: "Apply filters" },
+        ] },
+      });
+      expect(() => reviseSkillReplay(skills, { ...request, label: "Other button" })).toThrow(/changed/);
+      const base = join(skills[0].directory, ".replay.json");
+      expect(JSON.parse(readFileSync(base, "utf8")).replay).toEqual(original);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
 });

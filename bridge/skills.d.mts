@@ -33,6 +33,16 @@ export function readSkillReplay(skill: DiscoveredSkill): unknown;
 
 export function readNamedSkillReplay(skills: DiscoveredSkill[], name: string): unknown;
 
+export function readNamedSkillReplayRecord(skills: DiscoveredSkill[], name: string): { hash: string; replay: unknown; revision: number };
+
+export function reviseSkillReplay(skills: DiscoveredSkill[], request: {
+  name: string;
+  revision: number;
+  hash: string;
+  oldLabel: string;
+  label: string;
+}): { revision: number };
+
 export function writeNamedSkill(root: string, markdown: string, replay?: unknown): { name: string; description: string };
 
 export function deleteNamedSkill(root: string, name: string): { name: string };

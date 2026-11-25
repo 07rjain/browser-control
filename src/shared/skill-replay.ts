@@ -27,9 +27,12 @@ export const skillReplaySchema = z.strictObject({
 
 export type SkillReplay = z.infer<typeof skillReplaySchema>;
 export type ReplayStep = SkillReplay["steps"][number];
-export interface ReplayPageGuard {
+export interface ReplayDocument {
   url: string;
   documentToken: string;
+}
+
+export interface ReplayPageGuard extends ReplayDocument {
   role: string;
   label: string;
 }
@@ -41,6 +44,7 @@ export type ReplayResult = {
   completed: number;
   total?: number;
   reason?: string;
+  missingStep?: number;
 };
 
 export function compileSkillReplay(

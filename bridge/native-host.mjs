@@ -11,6 +11,7 @@ import { createUploadStore } from "./uploads.mjs";
 import { createTurnInterrupts } from "./turn-interrupts.mjs";
 import { createChatInputService } from "./chat-input.mjs";
 import { createApprovalReviewer, reviewerCapabilities } from "./approval-reviewer.mjs";
+import { createSkillMcpChannel } from "./skill-mcp-channel.mjs";
 import { createMemoryStore, MEMORY_CONFIG } from "./memory.mjs";
 import { createChatSettingsStore } from "./chat-settings.mjs";
 import {
@@ -30,6 +31,8 @@ import {
   readSkillInstructions,
   readSkillReplay,
   readNamedSkillReplay,
+  readNamedSkillReplayRecord,
+  reviseSkillReplay,
   remoteSkillEntries,
   renderSkillCatalog,
   skillsDirectory,
@@ -85,6 +88,9 @@ function interruptTurn(threadId, turnId) {
   return stopped;
 }
 let approvalReviewer = createApprovalReviewer({ request: appRequest, workspace });
+const skillMcp = createSkillMcpChannel(sidebarHome,
+  (data) => sendEvent("skill.mcpCall", data),
+  (sessionId, id) => sendEvent("skill.mcpCancel", { sessionId, id }));
 let uploads = createUploadStore(join(sidebarHome, "uploads"));
 let chatInputs = createChatInputService(join(sidebarHome, "sends"), uploads, {
   prepareInput: prepareMemoryInput,
@@ -541,6 +547,7 @@ async function stopAppServer() {
 
 async function deleteAllLocalData() {
   deletingLocalData = true;
+  skillMcp.close();
   approvalReviewer.close();
   memorySources.clear();
   threadClientMemory.clear();
@@ -696,11 +703,15 @@ async function answerSkillRead(id, params) {
 function publicSkills(catalog) {
   return catalog.skills.map((skill) => {
     const { name, description, enabled } = skill;
-    const fields = readSkillReplay(skill)?.steps.flatMap((step) => step?.kind === "fill" ? [step.label] : []);
+    const replay = readSkillReplay(skill);
+    const fields = replay?.steps.flatMap((step) => step?.kind === "fill" ? [step.label] : []);
     const replayInputs = fields?.length <= 100 && fields.every((label) => typeof label === "string" && label.length > 0 && label.length <= 79)
       ? fields
       : undefined;
-    return { name, description, enabled, replayInputs };
+    const last = replay?.steps.at(-1);
+    const mcpEligible = Boolean(replayInputs?.length && replayInputs.length <= 8 && last?.kind === "click" && last.role === "button"
+      && !replay.steps.slice(0, -1).some((step) => step?.kind === "click"));
+    return { name, description, enabled, replayInputs, ...(mcpEligible ? { mcpEligible } : {}) };
   });
 }
 
@@ -753,6 +764,14 @@ async function handleRequest(message) {
   if (message.method === "memory.decide") throw new Error("Memory review cards are no longer used. Update Browser Control and ask in a regular chat.");
   if (message.method === "chat.settingsRead") return chatSettings.read();
   if (message.method === "chat.settingsWrite") return chatSettings.write(message.params);
+  switch (message.method) {
+    case "skills.mcpOpen": return skillMcp.open(message.params);
+    case "skills.mcpClose": return skillMcp.close(message.params?.sessionId);
+    case "skills.mcpReply": return skillMcp.reply(message.params);
+    case "skills.cancelRepair":
+      skillMcp.stopCall(message.params?.sessionId, message.params?.id);
+      return approvalReviewer.cancel(message.params?.id);
+  }
   await ensureAppServer();
   if (deletingLocalData) throw new Error("Local data deletion is in progress.");
 
@@ -787,6 +806,7 @@ async function handleRequest(message) {
       closeLoginProxy();
       return appRequest("account/login/cancel", { loginId: message.params?.loginId });
     case "auth.logout":
+      skillMcp.close();
       await memory.cancel().catch(() => undefined);
       memorySources.clear();
       threadClientMemory.clear();
@@ -827,6 +847,16 @@ async function handleRequest(message) {
       invalidateSkillCatalog();
       return { name: removed.name, deleted: true };
     }
+    case "skills.readReplayRecord":
+      return readNamedSkillReplayRecord((await refreshSkillCatalog()).skills, message.params?.name);
+    case "skills.saveRepair": {
+      const catalog = await refreshSkillCatalog();
+      if (!skillMcp.hasCall(message.params?.sessionId, message.params?.id)) throw new Error("The repair call ended before publication.");
+      return reviseSkillReplay(catalog.skills, message.params);
+    }
+    case "skills.repairButton":
+      if (!skillMcp.hasCall(message.params?.sessionId, message.params?.id)) throw new Error("The repair call has ended.");
+      return approvalReviewer.repair(message.params);
     case "skills.readReplay":
       return readNamedSkillReplay((await refreshSkillCatalog()).skills, message.params?.name);
     case "skills.save": {
@@ -987,6 +1017,7 @@ function closeLoginProxy() {
 async function shutdownHost() {
   if (shuttingDown) return;
   shuttingDown = true;
+  skillMcp.close();
   approvalReviewer.close();
   chatInputs.close();
   closeLoginProxy();

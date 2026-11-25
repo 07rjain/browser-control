@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export const MAX_SKILL_NAME_CHARS = 100;
@@ -195,25 +195,67 @@ function skillDirectorySlug(name) {
   return WINDOWS_RESERVED_SLUG.test(slug) ? `${slug}-skill` : slug;
 }
 
-export function readSkillReplay(skill) {
+function replayRecord(skill) {
   if (!skill.enabled) return undefined;
   try {
     const directory = realpathSync(skill.directory);
-    const file = join(directory, REPLAY_FILE);
+    if (directory !== skill.directory) return undefined;
+    const revisions = readdirSync(directory).flatMap((file) => {
+      const number = /^\.replay-v([2-9]|[1-9]\d{1,8})\.json$/.exec(file)?.[1];
+      return number ? [Number(number)] : [];
+    });
+    const revision = Math.max(1, ...revisions);
+    const file = join(directory, replayFilename(revision));
     const info = lstatSync(file);
-    if (directory !== skill.directory || !info.isFile() || info.isSymbolicLink() || info.size > MAX_REPLAY_FILE_BYTES) return undefined;
+    if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_REPLAY_FILE_BYTES) return undefined;
     const { hash, replay } = JSON.parse(readFileSync(file, "utf8"));
     if (hash !== hashCatalog(readSkillFile(skill)) || replay?.version !== 1 || !Array.isArray(replay.steps)) return undefined;
-    return replay;
+    return { hash, replay, revision };
   } catch {
     return undefined;
   }
 }
 
+function replayFilename(revision) {
+  return revision === 1 ? REPLAY_FILE : `.replay-v${revision}.json`;
+}
+
+export function readSkillReplay(skill) {
+  return replayRecord(skill)?.replay;
+}
+
+export function readNamedSkillReplayRecord(skills, name) {
+  const record = replayRecord(findNamedSkill(skills, name));
+  if (!record) throw new Error("This skill has no available local replay. Use it in chat or record it again.");
+  return record;
+}
+
 export function readNamedSkillReplay(skills, name) {
-  const replay = readSkillReplay(findNamedSkill(skills, name));
-  if (!replay) throw new Error("This skill has no available local replay. Use it in chat or record it again.");
-  return replay;
+  return readNamedSkillReplayRecord(skills, name).replay;
+}
+
+export function reviseSkillReplay(skills, { name, revision, hash, oldLabel, label }) {
+  const skill = findNamedSkill(skills, name);
+  const record = replayRecord(skill);
+  const last = record?.replay.steps.at(-1);
+  if (!record || record.revision !== revision || record.hash !== hash || last?.kind !== "click" || last.role !== "button"
+    || last.label !== oldLabel || typeof label !== "string" || !label.trim() || label.length >= 80 || label === oldLabel) {
+    throw new Error("The saved skill changed before the repair could be saved.");
+  }
+  const steps = [...record.replay.steps.slice(0, -1), { ...last, label }];
+  const content = JSON.stringify({ hash: record.hash, replay: { ...record.replay, steps } });
+  if (Buffer.byteLength(content) > MAX_REPLAY_FILE_BYTES) throw new Error("The repaired skill is too large.");
+  const next = revision + 1;
+  const temp = join(skill.directory, `.replay-draft-${randomUUID()}`);
+  try {
+    writeFileSync(temp, content, { mode: 0o600, flag: "wx" });
+    // Link a complete file into its immutable revision slot. A competing
+    // writer receives EEXIST and cannot overwrite this revision.
+    linkSync(temp, join(skill.directory, replayFilename(next)));
+  } finally {
+    rmSync(temp, { force: true });
+  }
+  return { revision: next };
 }
 
 export function writeNamedSkill(root, markdown, replay) {

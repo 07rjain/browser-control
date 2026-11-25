@@ -17,7 +17,7 @@ import {
 } from "../shared/page-tools";
 import { isSafeHttpUrl } from "../shared/protocol";
 import type { PageTargetDescription } from "./page-policy";
-import type { ReplayPageGuard } from "../shared/skill-replay";
+import type { ReplayDocument, ReplayPageGuard } from "../shared/skill-replay";
 
 interface ReplayDispatch {
   target: ReplayPageGuard;
@@ -482,6 +482,14 @@ export async function locateReplayTarget(tabId: number, guard: ReplayPageGuard):
   if (!match) return null;
   const { target, inViewport } = match;
   return { target, inViewport, ref: { id: target.refId, snapshotId: target.snapshotId, origin: page.origin, tabId } };
+}
+
+export async function replayPageQuery<T>(tabId: number, document: ReplayDocument, action:
+  | { action: "REPLAY_BUTTONS" | "REPLAY_OUTPUT_READ" | "REPLAY_OUTPUT_END" }
+  | { action: "REPLAY_OUTPUT_BEGIN"; label: string }): Promise<T> {
+  const page = await authorizedTarget(tabId);
+  if (page.url !== document.url) throw new Error("The replay page changed.");
+  return sendExecutor<T>(tabId, { ...document, ...action });
 }
 
 export async function currentControlOrigin(tabId: number): Promise<{ tabId: number; origin: string; originPattern: string }> {

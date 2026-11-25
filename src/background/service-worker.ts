@@ -48,6 +48,8 @@ import {
   updateSkillRecording,
 } from "./skill-recording-host";
 import { executeSkillReplay } from "./skill-replay-host";
+import { callMcpSkill, replayRecordSchema, verifyMcpExample, type McpSkillSession } from "./skill-mcp-host";
+import { mcpParameters, mcpToolDescription, SKILL_MCP_PORT, skillMcpCallSchema, skillMcpIdentitySchema, skillMcpSetupSchema, type SkillMcpSetup } from "../shared/skill-mcp";
 import { skillReplaySchema } from "../shared/skill-replay";
 import { clearConversationStore, saveConversationSnapshot } from "./conversation-persist";
 import { captureCurrentPage, PagePermissionRequiredError } from "./page-extractor";
@@ -57,6 +59,7 @@ import {
   executePageTool,
   PageControlPermissionRequiredError,
   setPageTaskIndicator,
+  replayDocumentToken,
 } from "./page-executor-host";
 import { decidePageAction, type PageTargetDescription } from "./page-policy";
 import {
@@ -185,7 +188,8 @@ const canceledTasks = new Set<string>();
 const observedTasks = new Set<string>();
 const retiredTasks = new Set<string>();
 let lifecycleEpoch = 0;
-let activeReplay: { runId: string; controller: AbortController; documentId?: string } | undefined;
+let activeReplay: { runId: string; controller: AbortController; documentId?: string; mcpOwnerId?: string } | undefined;
+let mcpSession: McpSkillSession | undefined;
 let startingChat = 0;
 let startingRecording = 0;
 
@@ -233,6 +237,7 @@ function connectNative(): chrome.runtime.Port {
   port.onDisconnect.addListener(() => {
     const detail = chrome.runtime.lastError?.message ?? "Native companion disconnected.";
     nativePort = null;
+    if (mcpSession) clearMcpSession();
     rejectAllPending(detail);
     broadcast("bridge.status", { connected: false, error: detail });
     extensionUpdates.reconsider();
@@ -249,6 +254,15 @@ async function handleNativeEnvelope(message: NativeEnvelope): Promise<void> {
     clearTimeout(pending.timeout);
     if (message.ok) pending.resolve(message.data);
     else pending.reject(new Error(message.error ?? "Native companion request failed."));
+    return;
+  }
+  if (message.event === "skill.mcpCall") {
+    await handleMcpSkillCall(message.data);
+    return;
+  }
+  if (message.event === "skill.mcpCancel") {
+    const parsed = skillMcpIdentitySchema.safeParse(message.data);
+    if (parsed.success && parsed.data.sessionId === mcpSession?.id && parsed.data.id === activeReplay?.runId) activeReplay.controller.abort();
     return;
   }
   if (message.event === "tool.request") {
@@ -1338,44 +1352,140 @@ async function cancelBrowserTask(threadId: string, turnId?: string): Promise<voi
   });
 }
 
-async function runRecordedSkill(runId: string, name: string, values: string[], documentId?: string) {
+async function verifyReplayAccess(tabId: number, url: string): Promise<void> {
+  const current = await chrome.tabs.get(tabId);
+  if (current.discarded || current.url !== url || (current.pendingUrl && current.pendingUrl !== url)) {
+    throw new Error("The replay tab navigated or is no longer available.");
+  }
+  const { origin, originPattern } = await currentControlOrigin(tabId);
+  if (!(await hasRememberedControlAccess(originPattern))) {
+    throw new Error(`Browser actions have not been allowed on ${origin}. Grant access in chat or record the skill on this site first.`);
+  }
+}
+
+async function activeReplayTab() {
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  if (tab?.id === undefined || !tab.url || !isSafeHttpUrl(tab.url)) throw new Error("Open the recorded page in the active tab.");
+  return { tabId: tab.id, url: tab.url };
+}
+
+async function runExclusiveReplay<T>(runId: string, owner: { documentId?: string; mcpOwnerId?: string }, run: (signal: AbortSignal, actionLimit: number) => Promise<T>): Promise<T> {
   if (activeReplay || startingChat || startingRecording || processingCalls.size || pendingApprovals.size || pendingPermissions.size) {
     throw new Error("Finish or stop the current browser task before replaying a skill.");
   }
   const controller = new AbortController();
-  activeReplay = { runId, controller, documentId };
-  let stepCount: number | undefined;
+  activeReplay = { runId, controller, ...owner };
   try {
-    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    if (tab?.id === undefined || !tab.url || !isSafeHttpUrl(tab.url)) throw new Error("Open the recorded page in the active tab.");
     if (await recordingBlocksBrowserWork() || (await storedList<BrowserTaskState>(TASK_KEY))
       .some((task) => !task.finished && !task.canceled && Date.now() - task.updatedAt < TASK_TOMBSTONE_TTL_MS)) {
       throw new Error("Finish or stop the current browser task before replaying a skill.");
     }
-    const replay = skillReplaySchema.parse(await requestNative("skills.readReplay", { name }));
-    stepCount = replay.steps.length;
     const settings = await chrome.storage.local.get(BROWSER_TASK_ACTION_LIMIT_KEY);
-    return await executeSkillReplay({
-      runId, tabId: tab.id, url: tab.url, replay, values, signal: controller.signal,
-      actionLimit: normalizeBrowserTaskActionLimit(settings[BROWSER_TASK_ACTION_LIMIT_KEY]),
-      verifyAccess: async (tabId, url) => {
-        const current = await chrome.tabs.get(tabId);
-        if (current.discarded || current.url !== url || (current.pendingUrl && current.pendingUrl !== url)) {
-          throw new Error("The replay tab navigated or is no longer available.");
-        }
-        const { origin, originPattern } = await currentControlOrigin(tabId);
-        if (!(await hasRememberedControlAccess(originPattern))) {
-          throw new Error(`Browser actions have not been allowed on ${origin}. Grant access in chat or record the skill on this site first.`);
-        }
-      },
-      progress: (completed, total) => broadcast("skill.replayProgress", { runId, completed, total }),
-    });
-  } catch (error) {
-    if (!controller.signal.aborted) throw error;
-    return { status: "stopped", completed: 0, total: stepCount, reason: "Stopped by you." };
+    controller.signal.throwIfAborted();
+    return await run(controller.signal, normalizeBrowserTaskActionLimit(settings[BROWSER_TASK_ACTION_LIMIT_KEY]));
   } finally {
     activeReplay = undefined;
   }
+}
+
+function runRecordedSkill(runId: string, name: string, values: string[], documentId?: string) {
+  const tab = activeReplayTab();
+  void tab.catch(() => undefined);
+  return runExclusiveReplay(runId, { documentId }, async (signal, actionLimit) => {
+    let stepCount: number | undefined;
+    try {
+      const { tabId, url } = await tab;
+      const replay = skillReplaySchema.parse(await requestNative("skills.readReplay", { name }));
+      stepCount = replay.steps.length;
+      return await executeSkillReplay({
+        runId, tabId, url, replay, values, signal, actionLimit, verifyAccess: verifyReplayAccess,
+        progress: (completed, total) => broadcast("skill.replayProgress", { runId, completed, total }),
+      });
+    } catch (error) {
+      if (!signal.aborted) throw error;
+      return { status: "stopped", completed: 0, total: stepCount, reason: "Stopped by you." };
+    }
+  });
+}
+
+function clearMcpSession() {
+  const session = mcpSession;
+  if (!session) return;
+  mcpSession = undefined;
+  if (activeReplay?.mcpOwnerId === session.ownerId) activeReplay.controller.abort();
+  broadcast("skill.mcpClosed", { sessionId: session.id });
+  return session;
+}
+
+async function disableMcpSkill() {
+  const session = clearMcpSession();
+  if (session && nativePort) await requestNative("skills.mcpClose", { sessionId: session.id });
+}
+
+async function enableMcpSkill(setup: SkillMcpSetup, ownerId: string, owner: AbortSignal) {
+  if (mcpSession) throw new Error("Disconnect the current MCP tool first.");
+  const id = crypto.randomUUID();
+  const { tabId, url } = await activeReplayTab();
+  return runExclusiveReplay(id, { mcpOwnerId: ownerId }, async (replaySignal, actionLimit) => {
+    const signal = AbortSignal.any([replaySignal, owner]);
+    signal.throwIfAborted();
+    const record = replayRecordSchema.parse(await requestNative("skills.readReplayRecord", { name: setup.name }));
+    const tool = mcpToolDescription(setup, mcpParameters(record.replay));
+    await verifyReplayAccess(tabId, url);
+    const document = { url, documentToken: await replayDocumentToken(tabId, url) };
+    const exampleOutput = await verifyMcpExample({
+      runId: id, tabId, document, setup, actionLimit, signal, requestNative, verifyAccess: verifyReplayAccess, progress: () => undefined,
+    }, record.replay);
+    signal.throwIfAborted();
+    mcpSession = { id, ownerId, tabId, document, setup, hash: record.hash, exampleOutput };
+    try {
+      await requestNative("skills.mcpOpen", { sessionId: id, tool });
+      signal.throwIfAborted();
+      return { id, tool: tool.name };
+    } catch (error) {
+      if (mcpSession?.id === id) await disableMcpSkill().catch(() => undefined);
+      throw error;
+    }
+  });
+}
+
+async function handleMcpSkillCall(input: unknown) {
+  const identity = skillMcpIdentitySchema.safeParse(input && typeof input === "object"
+    ? { id: Reflect.get(input, "id"), sessionId: Reflect.get(input, "sessionId") } : null);
+  if (!identity.success) return;
+  const { id, sessionId } = identity.data;
+  const session = mcpSession;
+  let reply: { result?: unknown; error?: string };
+  try {
+    if (!session || session.id !== sessionId) throw new Error("Enable this skill in the sidebar.");
+    const parsed = skillMcpCallSchema.safeParse(input);
+    if (!parsed.success) throw new Error("The request contains invalid skill inputs.");
+    const result = await runExclusiveReplay(id, { mcpOwnerId: session.ownerId }, async (signal, actionLimit) => {
+      if (mcpSession !== session) throw new Error("The MCP session closed.");
+      broadcast("skill.mcpRun", { sessionId, runId: id, name: session.setup.name, status: "running" });
+      const cancel = () => { void requestNative("skills.cancelRepair", { sessionId, id }).catch(() => undefined); };
+      signal.addEventListener("abort", cancel, { once: true });
+      try {
+        return await callMcpSkill({
+          runId: id, tabId: session.tabId, document: session.document, setup: session.setup, signal, actionLimit,
+          requestNative, verifyAccess: verifyReplayAccess,
+          progress: (completed, total) => broadcast("skill.replayProgress", { runId: id, completed, total }),
+        }, session, parsed.data.args, () => broadcast("skill.mcpRun", {
+          sessionId, runId: id, name: session.setup.name, status: "repairing",
+        }));
+      } finally {
+        signal.removeEventListener("abort", cancel);
+      }
+    });
+    reply = { result };
+    broadcast("skill.mcpRun", { sessionId, runId: id, name: session.setup.name, status: "completed", repaired: result.repaired });
+  } catch (error) {
+    const reason = error instanceof DOMException && error.name === "AbortError" ? "Skill call stopped."
+      : error instanceof Error ? error.message.slice(0, 500) : "The skill could not run.";
+    reply = { error: reason };
+    if (session?.id === sessionId) broadcast("skill.mcpRun", { sessionId, runId: id, name: session.setup.name, status: "blocked", reason });
+  }
+  if (nativePort) await requestNative("skills.mcpReply", { ...reply, id, sessionId });
 }
 
 async function routeRequest(input: unknown, documentId?: string): Promise<unknown> {
@@ -1431,6 +1541,7 @@ async function routeRequest(input: unknown, documentId?: string): Promise<unknow
     case "AUTH_LOGOUT":
     case "DELETE_ALL_LOCAL_DATA":
       activeReplay?.controller.abort();
+      await disableMcpSkill().catch(() => undefined);
       lifecycleEpoch++;
       pendingAccountRead = null;
       for (const key of observedTasks) {
@@ -1462,8 +1573,12 @@ async function routeRequest(input: unknown, documentId?: string): Promise<unknow
     case "MODELS_READ": return modelsResponseSchema.parse(await requestNative("models.list"));
     case "ATTACHMENTS_REQUEST": return requestNative("attachments.request", request.request, NATIVE_TIMEOUT_MS);
     case "SKILLS_LIST": return skillsListResponseSchema.parse(await requestNative("skills.list"));
-    case "SKILLS_SET_ENABLED": return skillEnabledResponseSchema.parse(await requestNative("skills.setEnabled", { name: request.name, enabled: request.enabled }));
-    case "SKILLS_DELETE": return skillDeletedResponseSchema.parse(await requestNative("skills.delete", { name: request.name }));
+    case "SKILLS_SET_ENABLED":
+      if (!request.enabled && mcpSession?.setup.name === request.name) await disableMcpSkill();
+      return skillEnabledResponseSchema.parse(await requestNative("skills.setEnabled", { name: request.name, enabled: request.enabled }));
+    case "SKILLS_DELETE":
+      if (mcpSession?.setup.name === request.name) await disableMcpSkill();
+      return skillDeletedResponseSchema.parse(await requestNative("skills.delete", { name: request.name }));
     case "RECORDING_READ": return readSkillRecording();
     case "SKILL_REPLAY_RUN": return runRecordedSkill(request.runId, request.name, request.values, documentId);
     case "SKILL_REPLAY_STOP": {
@@ -1589,9 +1704,35 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  if (mcpSession?.tabId === tabId) void disableMcpSkill().catch(() => undefined);
   void handleRemovedWorkingTab(tabId).finally(extensionUpdates.reconsider).catch(() => undefined);
 });
 chrome.runtime.onConnect?.addListener?.((port) => {
+  if (port.name === SKILL_MCP_PORT) {
+    if (!port.sender || !isTrustedUiSender(port.sender)) return;
+    const ownerId = crypto.randomUUID();
+    const owner = new AbortController();
+    let started = false;
+    port.onDisconnect.addListener(() => {
+      owner.abort();
+      if (mcpSession?.ownerId === ownerId) void disableMcpSkill().catch(() => undefined);
+    });
+    port.onMessage.addListener((input: unknown) => {
+      if (started) return;
+      started = true;
+      const setup = skillMcpSetupSchema.safeParse(input);
+      if (!setup.success) {
+        port.postMessage({ ok: false, error: "Enter a valid tool name, results label, and test inputs." });
+        return;
+      }
+      const release = extensionUpdates.hold();
+      void enableMcpSkill(setup.data, ownerId, owner.signal).then(
+        (data) => { if (!owner.signal.aborted) port.postMessage({ ok: true, data }); },
+        (error: unknown) => { if (!owner.signal.aborted) port.postMessage({ ok: false, error: error instanceof Error ? error.message : "The tool could not be enabled." }); },
+      ).catch(() => undefined).finally(release);
+    });
+    return;
+  }
   if (extensionUpdates.acceptPort(port)) {
     const documentId = port.sender?.documentId;
     if (documentId) port.onDisconnect.addListener(() => {
@@ -1605,6 +1746,9 @@ chrome.tabs.onActivated?.addListener?.((info) => {
   followRecordingActivation(info.tabId);
 });
 chrome.tabs.onUpdated?.addListener?.((tabId, changeInfo, tab) => {
+  if (mcpSession?.tabId === tabId && (changeInfo.status === "loading" || (changeInfo.url && changeInfo.url !== mcpSession.document.url))) {
+    void disableMcpSkill().catch(() => undefined);
+  }
   if (changeInfo.url || changeInfo.status === "complete") noteRecordingNavigation(tabId, changeInfo.url ?? tab.url);
 });
 

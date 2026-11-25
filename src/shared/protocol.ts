@@ -141,6 +141,7 @@ export const sidebarSkillSchema = z.object({
   description: z.string().min(1).max(500),
   enabled: z.boolean(),
   replayInputs: z.array(z.string().min(1).max(79)).max(100).optional(),
+  mcpEligible: z.boolean().optional(),
 });
 
 export type SidebarSkill = z.infer<typeof sidebarSkillSchema>;

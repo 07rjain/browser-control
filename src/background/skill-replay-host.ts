@@ -6,6 +6,8 @@ import { isConsequentialRecordingText, isPurchaseRecordingText, publicLocation }
 
 const TARGET_WAIT_MS = 1_500;
 
+class MissingReplayTarget extends Error {}
+
 function actionArguments(step: ReplayStep, ref: ElementRef, value: string | undefined) {
   switch (step.kind) {
     case "click": return { ref };
@@ -23,7 +25,7 @@ async function locate(tabId: number, guard: ReplayPageGuard, signal: AbortSignal
     if (match) return match;
     await new Promise((resolve) => setTimeout(resolve, 75));
   } while (performance.now() < deadline);
-  throw new Error(`The recorded control “${guard.label}” is missing or covered.`);
+  throw new MissingReplayTarget(`The recorded control “${guard.label}” is missing or covered.`);
 }
 
 function assertReplayPolicy(call: PageToolCall, target: PageTargetDescription): void {
@@ -47,6 +49,9 @@ export async function executeSkillReplay(options: {
   signal: AbortSignal;
   verifyAccess: (tabId: number, url: string) => Promise<void>;
   progress: (completed: number, total: number) => void;
+  documentToken?: string;
+  beforeFinalClick?: () => Promise<void>;
+  consumeAction?: () => void;
 }): Promise<ReplayResult> {
   const { runId, tabId, url, replay, values, actionLimit, signal, verifyAccess, progress } = options;
   const location = publicLocation(url);
@@ -65,11 +70,13 @@ export async function executeSkillReplay(options: {
   const dispatch = async (call: PageToolCall, guard: ReplayPageGuard, expectedTarget?: string) => {
     await checkAccess();
     if (dispatched >= actionLimit) throw new Error(`This replay reached the ${actionLimit}-action limit.`);
+    options.consumeAction?.();
     dispatched++;
     return executePageTool(call, tabId, expectedTarget, { target: guard, signal });
   };
   await checkAccess();
   const documentToken = await replayDocumentToken(tabId, url);
+  if (options.documentToken && options.documentToken !== documentToken) throw new Error("The linked page changed or reloaded.");
   signal.throwIfAborted();
   await setPageTaskIndicator(tabId, true);
   try {
@@ -96,6 +103,12 @@ export async function executeSkillReplay(options: {
       }
       const call = buildCall(match.ref);
       assertReplayPolicy(call, match.target);
+      if (options.beforeFinalClick && index === total - 1) {
+        if (step.kind !== "click" || match.target.tag !== "button" || match.target.formAssociated) {
+          throw new Error("A callable skill requires a regular button outside a form.");
+        }
+        await options.beforeFinalClick();
+      }
       const result = await dispatch(call, guard, JSON.stringify(match.target));
       completed++;
       progress(completed, total);
@@ -111,6 +124,7 @@ export async function executeSkillReplay(options: {
       status: signal.aborted ? "stopped" : "blocked",
       completed,
       total,
+      ...(error instanceof MissingReplayTarget ? { missingStep: completed } : {}),
       reason: signal.aborted ? "Stopped by you." : error instanceof Error ? error.message : "The page action failed.",
     };
   } finally {
