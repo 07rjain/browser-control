@@ -13,6 +13,8 @@ Build the extension and install the companion from this branch. Start the MCP se
 }
 ```
 
+For the `brower-control-pomerado` test build, append `"--pomerado"` to `args` so the MCP server connects to its separate companion data directory.
+
 1. Record a website lookup with one or more text inputs and one final button outside a form. Native selects and checkboxes can record fixed filters.
 2. Open the recorded page. In **Settings → Skills**, choose **Use as local MCP tool** on the skill. Enter a tool name, the accessible name of an `output` or `role="status"` region, and one example value per field. Use a test example whose result is stable while the tool is enabled.
 3. Select **Test and enable**. Browser Control verifies that the region updates and includes the text inputs. Keep the tab and sidebar open, then connect or refresh your local MCP client. The input argument names are derived from the recorded field labels.

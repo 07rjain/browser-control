@@ -192,6 +192,18 @@ Chrome/Brave registration checks. A working sidebar reply was user-reported,
 not independently captured. Linux still needs real-desktop validation; neither
 platform has a public companion download yet.
 
+### Pomerado test build on macOS
+
+On `feat/recorded-skill-replay`, use Node.js 24 and run:
+
+```sh
+npm ci
+npm run build:pomerado
+npm run install:pomerado
+```
+
+Open `chrome://extensions`, enable **Developer mode**, and use **Load unpacked** to select `dist-pomerado`. Chrome shows **brower-control-pomerado** with the ID `jmklcmdcbolamcjlndilpcnepidhmijp`. It can run alongside the Store extension and uses its own sign-in and skills under `~/.codex-sidebar-pomerado`. After rebuilding, choose **Reload** on its extension card. See [local MCP setup](docs/SKILL_MCP.md) to call a taught skill from an MCP client.
+
 ## First sign-in
 
 1. Click the extension toolbar icon to open the side panel.

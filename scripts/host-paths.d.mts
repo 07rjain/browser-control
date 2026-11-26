@@ -34,6 +34,7 @@ export function posixLauncherScript(input: {
   hostScript: string;
   codexPath: string;
   sidebarHome: string;
+  hostArgs?: string[];
 }): string;
 
 export function windowsLauncherSource(input: {

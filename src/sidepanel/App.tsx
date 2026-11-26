@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AssistantMarkdown from "./AssistantMarkdown";
+import pomerado from "../shared/pomerado-build.json";
 import { messageTextSize, SIDEBAR_STATE_STORAGE_KEY, type ConversationSnapshot } from "../shared/conversation-state";
 import { type PageAttachment, type SidebarEvent, type SidebarSkill, type UiResponse } from "../shared/protocol";
 import {
@@ -46,6 +47,10 @@ import {
   upsertConversation,
   type ConversationRecord,
 } from "./conversation-history";
+
+const pomeradoBuild = import.meta.env.MODE === "pomerado";
+const productName = pomeradoBuild ? pomerado.name : "Browser Control";
+const companionInstallCommand = pomeradoBuild ? "npm run install:pomerado" : COMPANION_INSTALL_COMMAND;
 
 type Theme = "system" | "light" | "dark";
 
@@ -1835,7 +1840,7 @@ export default function App() {
       <main className="welcome-shell">
         <div className="welcome-hero rise">
           <OrbMark size="large" />
-          <p className="eyebrow">Browser Control</p>
+          <p className="eyebrow">{productName}</p>
           <h1>{authState === "session-expired" ? "Sign in again to continue." : "Codex, right beside your tabs."}</h1>
           <p className="welcome-copy">
             {authState === "session-expired"
@@ -1877,13 +1882,13 @@ export default function App() {
         {isMissingNativeHost(error) ? (
           <section className="setup-card" aria-live="polite">
             <p className="login-label">The companion is not registered in this browser yet.</p>
-            <p>Node.js, Codex, and this extension can be installed in any order. Run this in any folder. It downloads the companion and registers it:</p>
-            <code className="setup-command">{COMPANION_INSTALL_COMMAND}</code>
+            <p>{pomeradoBuild ? "Run this from the extension checkout on your Mac:" : "Node.js, Codex, and this extension can be installed in any order. Run this in any folder. It downloads the companion and registers it:"}</p>
+            <code className="setup-command">{companionInstallCommand}</code>
             <button
               className="secondary-button"
               type="button"
               onClick={() => {
-                void navigator.clipboard?.writeText(COMPANION_INSTALL_COMMAND).catch(() => undefined);
+                void navigator.clipboard?.writeText(companionInstallCommand).catch(() => undefined);
               }}
             >Copy command</button>
             {desktopOs === "linux" && <p>Use a normal Chrome or Brave package. Snap and Flatpak builds cannot start the companion.</p>}
@@ -1893,7 +1898,7 @@ export default function App() {
         {(authState === "offline" || authState === "error" || authState === "workspace-unavailable") && (
           <div className="connection-actions">
             <button className="secondary-button" onClick={() => void refreshAccount()}>Retry connection</button>
-            {!isMissingNativeHost(error) && !isWorkspaceRoutingTimeout(error) && (
+            {!pomeradoBuild && !isMissingNativeHost(error) && !isWorkspaceRoutingTimeout(error) && (
               <button className="text-button" onClick={() => void sendRequest({ type: "OPEN_EXTERNAL", url: COMPANION_SUPPORT_URL })}>
                 Install or update companion
               </button>
@@ -1916,7 +1921,7 @@ export default function App() {
         <div className="brand-row">
           <div className="brand-mark brand-mark-small" aria-hidden="true">B</div>
           <div>
-            <strong>Browser Control</strong>
+            <strong>{productName}</strong>
             <span className="account-line">{compactPlan(account?.planType ?? null)} plan</span>
           </div>
         </div>

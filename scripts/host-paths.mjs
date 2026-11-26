@@ -92,7 +92,7 @@ export function nativeMessagingManifest(launcherPath) {
   }, null, 2)}\n`;
 }
 
-export function posixLauncherScript({ nodePath, nodeDir, hostScript, codexPath, sidebarHome }) {
+export function posixLauncherScript({ nodePath, nodeDir, hostScript, codexPath, sidebarHome, hostArgs = [] }) {
   const quote = (value) => `'${String(value).replaceAll("'", `'\\''`)}'`;
   const pinned = codexPath ? quote(codexPath) : "''";
   return [
@@ -104,7 +104,7 @@ export function posixLauncherScript({ nodePath, nodeDir, hostScript, codexPath, 
     `  found=$(command -v codex 2>/dev/null || true)`,
     `  if [ -n "$found" ]; then export CODEX_BIN="$found"; fi`,
     `fi`,
-    `exec ${quote(nodePath)} ${quote(hostScript)}`,
+    `exec ${[nodePath, hostScript, ...hostArgs].map(quote).join(" ")}`,
     "",
   ].join("\n");
 }

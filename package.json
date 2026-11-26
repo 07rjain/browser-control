@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:pomerado": "tsc -b && vite build --mode pomerado",
+    "install:pomerado": "node scripts/install-pomerado-mac.mjs",
     "build:release": "npm run build && node scripts/build-release.mjs",
     "build:release:bootstrap": "npm run build && node scripts/build-release.mjs --bootstrap",
     "typecheck": "tsc -b --pretty false",
