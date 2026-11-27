@@ -3,7 +3,7 @@ import type { ReplayDocument, ReplayPageGuard } from "../shared/skill-replay";
 type ExecutorCommand =
   | { type: "CODEX_PAGE_EXECUTOR"; action: "PING" }
   | { type: "CODEX_PAGE_EXECUTOR"; action: "TASK_INDICATOR"; active: boolean }
-  | { type: "CODEX_PAGE_EXECUTOR"; action: "INSPECT" }
+  | { type: "CODEX_PAGE_EXECUTOR"; action: "INSPECT"; query?: string }
   | ({ type: "CODEX_PAGE_EXECUTOR"; action: "REPLAY_TARGET" } & ReplayPageGuard)
   | ({ type: "CODEX_PAGE_EXECUTOR"; action: "REPLAY_BUTTONS" } & ReplayDocument)
   | ({ type: "CODEX_PAGE_EXECUTOR"; action: "REPLAY_OUTPUT_BEGIN"; label: string } & ReplayDocument)
@@ -744,8 +744,10 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
     return text || null;
   }
 
-  function inspect() {
+  function inspect(query?: string) {
     const { snapshotId, refs, expiresAt } = beginSnapshot();
+    const labelQuery = query?.toLowerCase();
+    const matchesQuery = (element: Element): boolean => !labelQuery || labelFor(element).toLowerCase().includes(labelQuery);
     const prioritizeViewport = (left: Element, right: Element): number => {
       const rank = (element: Element): number => {
         if (inOpenDialog(element) && isInViewport(element)) return 0;
@@ -755,11 +757,13 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
       return rank(left) - rank(right);
     };
     const primary = querySelectorAllDeep(INTERACTIVE_SELECTOR)
+      .filter(matchesQuery)
       .filter(isVisible)
       .filter((element) => !isInViewport(element) || hasAccessibleHitPoint(element))
       .sort(prioritizeViewport);
     const primarySet = new Set(primary);
     const dragCandidates = querySelectorAllDeep(DRAG_SELECTOR)
+      .filter(matchesQuery)
       .filter(isVisible)
       .filter((element) => !isInViewport(element) || hasAccessibleHitPoint(element))
       .filter((element) => !primarySet.has(element));
@@ -833,7 +837,7 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
       case "TASK_INDICATOR":
         return setTaskIndicator(command.active);
       case "INSPECT":
-        return inspect();
+        return inspect(command.query);
       case "REPLAY_TARGET": {
         const element = findReplayTarget(command);
         if (!element || (isInViewport(element) && !hasAccessibleHitPoint(element))) return null;

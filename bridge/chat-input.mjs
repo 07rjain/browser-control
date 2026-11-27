@@ -30,7 +30,7 @@ export function createChatInputService(root, uploads, { startTurn, interrupt, as
     if (input.reduce((count, item) => count + (item.text?.length ?? 0), 0) > 80_000) throw new Error("The message and attachment text exceed 80,000 characters. Remove a file or choose fewer pages.");
     return input;
   }
-  async function send(params) {
+  async function send(params, model = params.model) {
     assertRestricted(params.threadId);
     if (closed) throw new Error("Chat preparation has stopped.");
     const id = checkedId(params.clientMessageId);
@@ -49,7 +49,7 @@ export function createChatInputService(root, uploads, { startTurn, interrupt, as
         save(id, { threadId: params.threadId, hash, status: "starting", bundleIds: files.map((file) => file.id) });
         // A transport failure is uncertain: leave the starting tombstone in
         // place instead of replaying browser work after a lost response.
-        const result = await startTurn({ threadId: params.threadId, clientUserMessageId: id, input, approvalPolicy: "never", model: params.model });
+        const result = await startTurn({ threadId: params.threadId, clientUserMessageId: id, input, approvalPolicy: "never", model });
         if (closed || read(id)?.status === "canceled") {
           await interrupt(params.threadId, result.turn.id).catch(() => undefined);
           throw new Error("This message was canceled.");

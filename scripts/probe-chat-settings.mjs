@@ -80,7 +80,7 @@ export async function probeChatSettings(codexBinary) {
   let client;
   try {
     await new Promise((resolve, reject) => { provider.once("error", reject); provider.listen(0, "127.0.0.1", resolve); });
-    writeFileSync(join(home, "config.toml"), `model = "gpt-6.1-sol"\nmodel_provider = "probe"\n[model_providers.probe]\nname = "probe"\nbase_url = "http://127.0.0.1:${provider.address().port}/v1"\nwire_api = "responses"\nsupports_websockets = false\nrequires_openai_auth = false\nrequest_max_retries = 0\nstream_max_retries = 0\n`);
+    writeFileSync(join(home, "config.toml"), `model = "gpt-5.5"\nmodel_provider = "probe"\n[model_providers.probe]\nname = "probe"\nbase_url = "http://127.0.0.1:${provider.address().port}/v1"\nwire_api = "responses"\nsupports_websockets = false\nrequires_openai_auth = false\nrequest_max_retries = 0\nstream_max_retries = 0\n`);
     client = nativeClient(home, codexBinary);
     const defaults = await client.request("chat.settingsRead");
     assert.equal(defaults.version, 1);
@@ -92,7 +92,7 @@ export async function probeChatSettings(codexBinary) {
       await assert.rejects(client.request("chat.settingsWrite", settings), /non-empty main system prompt/);
     }
     assert.equal((await client.request("chat.settingsRead")).systemPrompt, custom);
-    const started = await client.request("chat.start", { model: "gpt-6.1-sol" });
+    const started = await client.request("chat.start", { model: "gpt-5.5" });
     const send = async (threadId, prompt) => {
       const before = bodies.length;
       const userText = "Reply with Prompt check complete. Do not use tools.";
@@ -114,9 +114,14 @@ export async function probeChatSettings(codexBinary) {
       // explicit replacement. Verify exact prompt bytes in either wire form.
       const replacement = `<model_instructions>\nThe following instructions replace the previous base instructions:\n\n${prompt}\n</model_instructions>`;
       assert.ok(developerText.includes(prompt) || developerText.includes(replacement), "Codex must receive the saved prompt verbatim, directly or in its replacement-instructions message");
-      assert.equal(body.model, "gpt-6.1-sol");
+      assert.equal(body.model, "gpt-5.5");
       assert.match(JSON.stringify(body.input), /Do not access local files/);
       assert.match(developerText.join("\n"), /When the user explicitly asks to create, teach, or record a browser skill/);
+      const page = body.tools.find((tool) => tool.name === "page");
+      const click = page?.tools.find((tool) => tool.name === "click");
+      assert.deepEqual(click?.parameters?.required, ["ref"]);
+      assert.equal(click?.parameters?.properties.ref.type, "string");
+      assert.ok(page.tools.every((tool) => !Object.hasOwn(tool.parameters.properties, "idempotencyKey")));
       return result.turnId;
     };
     const firstTurn = await send(started.threadId, custom);
@@ -129,7 +134,7 @@ export async function probeChatSettings(codexBinary) {
     assert.equal(JSON.parse(readFileSync(join(home, "chat-settings.json"), "utf8")).systemPrompt, updated);
     await client.request("chat.resume", { threadId: started.threadId });
     await send(started.threadId, custom);
-    const next = await client.request("chat.start", { model: "gpt-6.1-sol" });
+    const next = await client.request("chat.start", { model: "gpt-5.5" });
     await send(next.threadId, updated);
     const fork = await client.request("chat.fork", { threadId: started.threadId, lastTurnId: firstTurn });
     await send(fork.threadId, updated);
@@ -150,7 +155,7 @@ export async function probeChatSettings(codexBinary) {
     let memory = await client.request("memory.read");
     memory = await client.request("memory.write", { operation: "settings", identity: memory.identity, revision: memory.revision, enabled: true });
     await client.request("memory.write", { operation: "add", identity: memory.identity, revision: memory.revision, kind: "preference", text: "Prefer concise answers", pinned: true, expiresAt: null });
-    const memoryChat = await client.request("chat.start", { model: "gpt-6.1-sol", memoryVersion: 2, memoryEnabled: true });
+    const memoryChat = await client.request("chat.start", { model: "gpt-5.5", memoryVersion: 2, memoryEnabled: true });
     offerMemory = true;
     const memoryTurn = await client.request("chat.send", { threadId: memoryChat.threadId, memoryVersion: 2, clientMessageId: randomUUID(), userText: "Remember my favorite animal is an otter" });
     assert.equal((await client.finished(memoryTurn.turnId)).status, "completed");

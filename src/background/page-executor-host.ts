@@ -362,10 +362,10 @@ async function withRef<T>(ref: ElementRef, action: string, params?: Record<strin
 }
 
 export async function inspectActivePage(call: PageToolCall, tabId?: number): Promise<unknown> {
-  inspectArgumentsSchema.parse(call.arguments);
+  const { query } = inspectArgumentsSchema.parse(call.arguments);
   const target = await authorizedTarget(tabId);
   await ensureExecutor(target);
-  const inspection = await sendExecutor<RawInspection>(target.tabId, { action: "INSPECT" });
+  const inspection = await sendExecutor<RawInspection>(target.tabId, { action: "INSPECT", ...(query && { query }) });
   if (inspection.origin !== target.origin) throw new Error("The page origin changed during inspection.");
   return {
     ...inspection,

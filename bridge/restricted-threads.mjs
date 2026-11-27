@@ -11,20 +11,24 @@ export function createRestrictedThreadRegistry(filePath) {
   const read = () => {
     try {
       const parsed = JSON.parse(readFileSync(filePath, "utf8"));
-      return Array.isArray(parsed?.threadIds) ? parsed.threadIds.filter((id) => typeof id === "string") : [];
+      const ids = (value) => Array.isArray(value) ? value.filter((id) => typeof id === "string") : [];
+      return { threadIds: ids(parsed?.threadIds), compactPageRefs: ids(parsed?.compactPageRefs) };
     } catch {
-      return [];
+      return { threadIds: [], compactPageRefs: [] };
     }
   };
-  const has = (threadId) => typeof threadId === "string" && threadId.length > 0 && read().includes(threadId);
+  const has = (threadId) => typeof threadId === "string" && threadId.length > 0 && read().threadIds.includes(threadId);
   return {
     has,
-    add(threadId) {
+    hasCompactPageRefs: (threadId) => read().compactPageRefs.includes(threadId),
+    add(threadId, useCompactPageRefs = false) {
       if (typeof threadId !== "string" || threadId.length === 0) throw new Error("Codex returned an invalid thread ID.");
-      const threadIds = [...read().filter((id) => id !== threadId), threadId].slice(-MAX_RESTRICTED_THREADS);
+      const previous = read();
+      const threadIds = [...previous.threadIds.filter((id) => id !== threadId), threadId].slice(-MAX_RESTRICTED_THREADS);
+      const compactPageRefs = threadIds.filter((id) => id === threadId ? useCompactPageRefs : previous.compactPageRefs.includes(id));
       const temporaryPath = `${filePath}.tmp`;
       rmSync(temporaryPath, { force: true });
-      writeFileSync(temporaryPath, JSON.stringify({ version: 1, threadIds }), { mode: 0o600 });
+      writeFileSync(temporaryPath, JSON.stringify({ version: 1, threadIds, compactPageRefs }), { mode: 0o600 });
       renameSync(temporaryPath, filePath);
     },
     assertRestricted(threadId) {

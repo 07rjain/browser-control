@@ -99,6 +99,7 @@ const modelsResponseSchema = z.object({
     name: z.string().min(1),
     description: z.string(),
     isDefault: z.boolean(),
+    supportsBrowserTools: z.boolean().optional(),
     inputModalities: z.array(z.string()).optional(),
   })),
 });
@@ -1051,6 +1052,28 @@ async function reviewPageApproval(call: PageToolCall, target: PageTargetDescript
   }
 }
 
+async function rejectPageArguments(call: PageToolCall, validation: z.ZodError): Promise<void> {
+  const issue = validation.issues[0];
+  const field = issue?.path[0];
+  let error: string;
+  if (call.tool === "inspect") {
+    error = "Invalid page.inspect arguments. Retry with {} or a nonempty query to inspect the task's selected tab.";
+  } else if (field === "ref" || field === "sourceRef" || field === "targetRef") {
+    error = `Invalid page.${call.tool} ${field}. Inspect the page and copy the control's ref from the result.`;
+  } else if (field === "idempotencyKey") {
+    error = `Invalid page.${call.tool} tracking key. Omit the idempotencyKey and retry with the tool's documented arguments.`;
+  } else if (issue?.code === "unrecognized_keys") {
+    error = `Unexpected arguments for page.${call.tool}. Send only the fields in its tool schema.`;
+  } else if (issue?.code === "custom") {
+    error = issue.message;
+  } else {
+    const argument = field === undefined ? "arguments" : `${String(field)} argument`;
+    error = `Invalid ${argument} for page.${call.tool}. Correct it using the tool schema and retry.`;
+  }
+  await respondToTool(call, false, { error }).catch(() => undefined);
+  await storeActivity(call, "failed", { error });
+}
+
 async function handleDynamicToolCall(input: unknown): Promise<void> {
   const call = parseBrowserToolCall(input);
   if (!call) {
@@ -1064,12 +1087,9 @@ async function handleDynamicToolCall(input: unknown): Promise<void> {
   }
   if (retiredTasks.has(taskKey(call))) return;
   let key: string;
-  try { key = toolKey(call); } catch {
-    const error = call.namespace === "page" && call.tool === "inspect"
-      ? "Invalid page.inspect arguments. Retry with {} to inspect the task's selected tab."
-      : "The page tool arguments were rejected by policy.";
-    await respondToTool(call, false, { error }).catch(() => undefined);
-    await storeActivity(call, "failed", { error });
+  try { key = toolKey(call); } catch (error) {
+    if (call.namespace !== "page" || !(error instanceof z.ZodError)) throw error;
+    await rejectPageArguments(call, error);
     return;
   }
   const inProgress = processingCalls.get(key);
@@ -1146,8 +1166,7 @@ async function handleDynamicToolCall(input: unknown): Promise<void> {
       }
     }
     if (error instanceof z.ZodError && call.namespace === "page") {
-      await respondToTool(call, false, { error: "The page tool arguments were rejected by policy." }).catch(() => undefined);
-      await storeActivity(call, "failed", { error: "The page tool arguments were rejected by policy." });
+      await rejectPageArguments(call, error);
       return;
     }
     const result = recoveryTask
@@ -1616,15 +1635,16 @@ async function routeRequest(input: unknown, documentId?: string): Promise<unknow
         const capability = await requestNative("memory.capabilities") as { incognito?: boolean };
         if (capability?.incognito !== true) throw new Error("Update the companion before starting an incognito chat.");
       }
-      return threadResponseSchema.parse(await requestNative("chat.start", { model: request.model, memoryVersion: request.memoryVersion, memoryEnabled: request.memoryEnabled, incognito: request.incognito }));
+      return threadResponseSchema.parse(await requestNative("chat.start", { model: request.model, memoryVersion: request.memoryVersion, memoryEnabled: request.memoryEnabled, incognito: request.incognito, supportsInspectQuery: true }));
     }
     case "CHAT_DISCARD": return requestNative("chat.discard", { threadId: request.threadId });
-    case "CHAT_RESUME": return threadResponseSchema.parse(await requestNative("chat.resume", { threadId: request.threadId, model: request.model, memoryVersion: request.memoryVersion }));
+    case "CHAT_RESUME": return threadResponseSchema.parse(await requestNative("chat.resume", { threadId: request.threadId, model: request.model, memoryVersion: request.memoryVersion, supportsInspectQuery: true }));
     case "CHAT_FORK": {
       const result = threadIdResponseSchema.parse(await requestNative("chat.fork", {
         threadId: request.threadId,
         lastTurnId: request.lastTurnId,
         memoryVersion: request.memoryVersion,
+        supportsInspectQuery: true,
       }));
       await copyThreadWorkingTab(request.threadId, result.threadId);
       await copyThreadKnownUrls(request.threadId, result.threadId);

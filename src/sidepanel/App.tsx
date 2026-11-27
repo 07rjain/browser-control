@@ -103,6 +103,7 @@ interface ModelOption {
   name: string;
   description: string;
   isDefault: boolean;
+  supportsBrowserTools?: boolean;
   inputModalities?: string[];
 }
 
@@ -642,7 +643,7 @@ export default function App() {
       .then((result) => {
         if (!current) return;
         setModels(result.models);
-        const available = new Set(["", ...result.models.map((model) => model.id)]);
+        const available = new Set(["", ...result.models.filter((model) => model.supportsBrowserTools !== false).map((model) => model.id)]);
         const preferences = modelPreferencesRef.current;
         const enabled = preferences.visibleModelIds?.filter((id) => available.has(id)) ?? [...available];
         if (enabled.length === 0) enabled.push("");
@@ -1816,7 +1817,8 @@ export default function App() {
 
   const canSend = (draft.trim().length > 0 || attachedFiles.length > 0 || Boolean(attachment)) && !streaming && !preparingFiles && !attachingPage && attachedFiles.every((file) => file.ready) && !recordingActive && !replayRunning && authState === "ready";
   const greeting = greetingFor(new Date().getHours());
-  const modelChoices = [{ id: "", name: "Codex default", isDefault: false }, ...models];
+  const chatModels = models.filter((model) => model.supportsBrowserTools !== false);
+  const modelChoices = [{ id: "", name: "Default for browser tools", isDefault: false }, ...chatModels];
   const composerModels = modelChoices.filter((model) => visibleModelIds === null || visibleModelIds.includes(model.id) || model.id === selectedModel);
   const selectModel = (id: string) => {
     setSelectedModel(id);
@@ -2043,8 +2045,8 @@ export default function App() {
               <label>
                 Model
                 <select value={selectedModel} onChange={(event) => selectModel(event.target.value)}>
-                  <option value="">Codex default</option>
-                  {models.map((model) => (
+                  <option value="">Default for browser tools</option>
+                  {chatModels.map((model) => (
                     <option key={model.id} value={model.id}>{model.name}{model.isDefault ? " · Default" : ""}</option>
                   ))}
                 </select>

@@ -532,7 +532,7 @@ describe("sidebar interactions", () => {
     const settings = screen.getByRole("group", { name: "Models in composer" });
     await within(settings).findByRole("checkbox", { name: "Beta" });
     fireEvent.click(within(settings).getByRole("checkbox", { name: "Beta" }));
-    fireEvent.click(within(settings).getByRole("checkbox", { name: "Codex default" }));
+    fireEvent.click(within(settings).getByRole("checkbox", { name: "Default for browser tools" }));
     expect((within(settings).getByRole("checkbox", { name: "Alpha" }) as HTMLInputElement).disabled).toBe(true);
     expect(stored.codexSidebarVisibleModels).toEqual(["alpha"]);
     fireEvent.click(screen.getByRole("button", { name: "Close settings" }));

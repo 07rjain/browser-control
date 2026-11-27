@@ -94,6 +94,17 @@ function policyFor(tool: "click" | "fill" | "keypress" | "submit", target: PageT
 }
 
 describe("packaged page executor", () => {
+  it("finds a visible control by label beyond the first 80 results", () => {
+    document.body.innerHTML = `${"<button>Other control</button>".repeat(90)}
+      <button aria-label="Your channel">Profile</button><button hidden>Your channel</button>`;
+    const overview = command<Inspection>({ action: "INSPECT" });
+    expect(overview.truncated).toBe(true);
+    expect(overview.elements.some(({ label }) => label === "Your channel")).toBe(false);
+    const matching = command<Inspection>({ action: "INSPECT", query: "YOUR CHANNEL" });
+    expect(matching.truncated).toBe(false);
+    expect(matching.elements.map(({ label }) => label)).toEqual(["Your channel"]);
+  });
+
   it("reads static thread text alongside an editable reply draft", () => {
     document.body.innerHTML = `
       <main><article><a href="/author">Author</a><div><span>The opening post explains the problem.</span></div></article>

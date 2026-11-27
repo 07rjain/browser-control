@@ -2,7 +2,8 @@ export const LEGACY_THREAD_ERROR: string;
 
 export interface RestrictedThreadRegistry {
   has(threadId: unknown): boolean;
-  add(threadId: string): void;
+  hasCompactPageRefs(threadId: unknown): boolean;
+  add(threadId: string, useCompactPageRefs?: boolean): void;
   assertRestricted(threadId: unknown): void;
 }
 

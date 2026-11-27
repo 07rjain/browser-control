@@ -19,9 +19,13 @@ afterEach(() => {
 describe("restricted thread registry", () => {
   it("allows only threads it recorded, across companion restarts", () => {
     const path = registryPath();
-    createRestrictedThreadRegistry(path).add("thread-new");
+    writeFileSync(path, JSON.stringify({ version: 1, threadIds: ["previous-tool-schema"] }));
+    createRestrictedThreadRegistry(path).add("thread-new", true);
     const reopened = createRestrictedThreadRegistry(path);
     expect(reopened.has("thread-new")).toBe(true);
+    expect(reopened.hasCompactPageRefs("thread-new")).toBe(true);
+    expect(reopened.has("previous-tool-schema")).toBe(true);
+    expect(reopened.hasCompactPageRefs("previous-tool-schema")).toBe(false);
     expect(() => reopened.assertRestricted("thread-new")).not.toThrow();
     expect(() => reopened.assertRestricted("thread-legacy")).toThrow(LEGACY_THREAD_ERROR);
     expect(() => reopened.assertRestricted(undefined)).toThrow(LEGACY_THREAD_ERROR);
