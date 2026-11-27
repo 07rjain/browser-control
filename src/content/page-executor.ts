@@ -25,6 +25,15 @@ interface ExecutorGlobal {
   __codexPageExecutorInstalled?: boolean;
 }
 
+interface PageReference {
+  element: Element;
+  fingerprint: string;
+  document: Document;
+  documentUrl: string;
+  frame: HTMLIFrameElement | null;
+  expiresAt: number;
+}
+
 const executorGlobal = globalThis as typeof globalThis & ExecutorGlobal;
 let frameByDocument = new WeakMap<Document, HTMLIFrameElement>();
 
@@ -35,6 +44,7 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
   const MAX_READABLE_TEXT = 12_000;
   const MAX_TEXT_NODES = 20_000;
   const REF_TTL_MS = 30_000;
+  const MAX_SNAPSHOTS = 3;
   const INTERACTIVE_SELECTOR = [
     "a[href]",
     "button",
@@ -62,7 +72,9 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
   const REFERENCED_SELECTOR = `${INTERACTIVE_SELECTOR},${DRAG_SELECTOR}`;
   const POPUP_GUARD_READY_ATTRIBUTE = "data-codex-popup-guard";
   const documentToken = crypto.randomUUID();
-  const refs = new Map<string, { element: Element; fingerprint: string }>();
+  const snapshots = new Map<string, Map<string, PageReference>>();
+  let snapshotUrl = location.href;
+  let latestSnapshotId = "";
   let outputWatch: {
     label: string;
     startingNode: HTMLElement | undefined;
@@ -70,8 +82,6 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
     observer: MutationObserver;
     timer: ReturnType<typeof setTimeout>;
   } | undefined;
-  let snapshotId = "";
-  let snapshotCreatedAt = 0;
   let taskIndicatorHost: HTMLDivElement | null = null;
   let taskIndicatorLease: ReturnType<typeof setTimeout> | null = null;
 
@@ -399,7 +409,7 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
     return { action, method, target, fields, review };
   }
 
-  function describe(element: Element, refId: string) {
+  function describe(element: Element, refId: string, snapshotId: string) {
     const input = isInput(element) ? element : null;
     const href = safeHref(element);
     const submitter = submitterFor(element);
@@ -436,22 +446,28 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
       name: element.getAttribute("name") ?? "",
       ariaLabel: element.getAttribute("aria-label") ?? "",
       inputType: input?.type ?? null,
+      buttonType: isCrossFrame(element, "HTMLButtonElement") ? (element as HTMLButtonElement).type : null,
       href: safeHref(element) ?? null,
+      linkTarget: isAnchor(element) ? element.target : null,
+      download: isAnchor(element) && element.hasAttribute("download"),
       formAction: destination?.action ?? null,
       formMethod: destination?.method ?? null,
       formTarget: destination?.target ?? null,
     });
   }
 
-  function resolveRef(refId: string): Element {
-    const ref = refs.get(refId);
-    if (!ref) throw new Error("This page element no longer exists. Inspect the page again.");
+  function resolveRef(ref: PageReference, allowRebind: boolean): Element {
+    const frameChanged = ref.frame && (!ref.frame.isConnected || sameOriginDocument(ref.frame) !== ref.document);
+    if (frameChanged || ref.document.URL !== ref.documentUrl || ref.element.ownerDocument !== ref.document) {
+      throw new Error("This page element reference is stale. Inspect the page again.");
+    }
     if (ref.element.isConnected && fingerprint(ref.element) === ref.fingerprint) return ref.element;
+    if (ref.element.isConnected || !allowRebind) throw new Error("This page element changed. Inspect the page again.");
 
-    // Reactive applications can replace a control without changing what it is.
-    // Rebind only when there is exactly one visible semantic match, so an
-    // unrelated rerender does not break the action or make the target ambiguous.
+    // A recent reactive render can replace the latest snapshot's control.
+    // Earlier snapshots can retain their original node but cannot retarget it.
     const matches = querySelectorAllDeep(REFERENCED_SELECTOR)
+      .filter((element) => element.ownerDocument === ref.document)
       .filter(isVisible)
       .filter((element) => fingerprint(element) === ref.fingerprint);
     if (matches.length !== 1) throw new Error("This page element changed or no longer exists. Inspect the page again.");
@@ -460,14 +476,17 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
   }
 
   function assertFresh(refId: string, expectedSnapshotId: string, refreshExpired = false): Element {
-    if (!snapshotId || expectedSnapshotId !== snapshotId) throw new Error("This page element reference is stale. Inspect the page again.");
-    if (Date.now() - snapshotCreatedAt > REF_TTL_MS) {
-      if (!refreshExpired) throw new Error("This page element reference expired. Inspect the page again.");
-      const element = resolveRef(refId);
-      snapshotCreatedAt = Date.now();
-      return element;
-    }
-    return resolveRef(refId);
+    clearSnapshotsAfterNavigation();
+    const refs = snapshots.get(expectedSnapshotId);
+    if (!refs) throw new Error("This page element reference is stale. Inspect the page again.");
+    const ref = refs.get(refId);
+    if (!ref) throw new Error("This page element no longer exists. Inspect the page again.");
+    const now = Date.now();
+    const expired = now > ref.expiresAt;
+    if (expired && !refreshExpired) throw new Error("This page element reference expired. Inspect the page again.");
+    const element = resolveRef(ref, expectedSnapshotId === latestSnapshotId);
+    if (expired) ref.expiresAt = now + REF_TTL_MS;
+    return element;
   }
 
   function topViewportBox(element: Element): { left: number; top: number; right: number; bottom: number } {
@@ -637,10 +656,32 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
     return { readableText: chunks.join(" "), textTruncated: false };
   }
 
-  function beginSnapshot(): void {
-    refs.clear();
-    snapshotId = crypto.randomUUID();
-    snapshotCreatedAt = Date.now();
+  function clearSnapshotsAfterNavigation(): void {
+    if (snapshotUrl === location.href) return;
+    snapshots.clear();
+    snapshotUrl = location.href;
+  }
+
+  function beginSnapshot() {
+    clearSnapshotsAfterNavigation();
+    const snapshotId = crypto.randomUUID();
+    latestSnapshotId = snapshotId;
+    const refs = new Map<string, PageReference>();
+    snapshots.set(snapshotId, refs);
+    const oldest = snapshots.keys().next().value;
+    if (snapshots.size > MAX_SNAPSHOTS && oldest !== undefined) snapshots.delete(oldest);
+    return { snapshotId, refs, expiresAt: Date.now() + REF_TTL_MS };
+  }
+
+  function reference(element: Element, expiresAt: number): PageReference {
+    return {
+      element,
+      fingerprint: fingerprint(element),
+      document: element.ownerDocument,
+      documentUrl: element.ownerDocument.URL,
+      frame: owningFrame(element),
+      expiresAt,
+    };
   }
 
   function assertReplayDocument({ url, documentToken: expectedDocument }: ReplayDocument): void {
@@ -704,7 +745,7 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
   }
 
   function inspect() {
-    beginSnapshot();
+    const { snapshotId, refs, expiresAt } = beginSnapshot();
     const prioritizeViewport = (left: Element, right: Element): number => {
       const rank = (element: Element): number => {
         if (inOpenDialog(element) && isInViewport(element)) return 0;
@@ -726,8 +767,8 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
     const candidates = [...primary, ...dragCandidates];
     const elements = candidates.slice(0, MAX_ELEMENTS).map((element, index) => {
       const refId = `e${index + 1}`;
-      refs.set(refId, { element, fingerprint: fingerprint(element) });
-      const { form: _form, ...details } = describe(element, refId);
+      refs.set(refId, reference(element, expiresAt));
+      const { form: _form, ...details } = describe(element, refId, snapshotId);
       void _form;
       const value =
         isInput(element) || isTextArea(element) || isSelect(element)
@@ -746,7 +787,7 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
       url: location.href,
       origin: location.origin,
       snapshotId,
-      expiresAt: snapshotCreatedAt + REF_TTL_MS,
+      expiresAt,
       elements,
       ...readablePageText(),
       truncated: candidates.length > MAX_ELEMENTS,
@@ -778,9 +819,9 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
     return typeof value === "string" && /^[\w-]{1,64}$/.test(value);
   }
 
-  function assertReviewed(element: Element, refId: string, expectedTarget?: string): void {
+  function assertReviewed(element: Element, { refId, snapshotId, expectedTarget }: { refId: string; snapshotId: string; expectedTarget?: string }): void {
     if (expectedTarget === undefined) return;
-    if (typeof expectedTarget !== "string" || expectedTarget.length > 24_000 || JSON.stringify(describe(element, refId)) !== expectedTarget) {
+    if (typeof expectedTarget !== "string" || expectedTarget.length > 24_000 || JSON.stringify(describe(element, refId, snapshotId)) !== expectedTarget) {
       throw new Error("The reviewed page or form changed before execution. Inspect it again.");
     }
   }
@@ -796,10 +837,10 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
       case "REPLAY_TARGET": {
         const element = findReplayTarget(command);
         if (!element || (isInViewport(element) && !hasAccessibleHitPoint(element))) return null;
-        beginSnapshot();
+        const { snapshotId, refs, expiresAt } = beginSnapshot();
         const refId = "e1";
-        refs.set(refId, { element, fingerprint: fingerprint(element) });
-        return { target: describe(element, refId), inViewport: isInViewport(element) };
+        refs.set(refId, reference(element, expiresAt));
+        return { target: describe(element, refId, snapshotId), inViewport: isInViewport(element) };
       }
       case "REPLAY_BUTTONS":
         assertReplayDocument(command);
@@ -817,11 +858,11 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
         return true;
       case "DESCRIBE": {
         const element = assertFresh(command.refId, command.snapshotId);
-        return describe(element, command.refId);
+        return describe(element, command.refId, command.snapshotId);
       }
       case "REVALIDATE": {
         const element = assertFresh(command.refId, command.snapshotId, true);
-        return describe(element, command.refId);
+        return describe(element, command.refId, command.snapshotId);
       }
       case "POPUP_GUARD_READY":
         return { ready: isPopupGuardId(command.guardId) && document.documentElement.getAttribute(POPUP_GUARD_READY_ATTRIBUTE) === command.guardId };
@@ -834,7 +875,9 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
           assertReplayTarget(element, command.replay);
           (element as HTMLElement).focus({ preventScroll: true });
           assertReplayTarget(element, command.replay);
-          assertReviewed(element, command.refId, command.expectedTarget);
+          if (assertFresh(command.refId, command.snapshotId) !== element) throw new Error("This page element changed. Inspect the page again.");
+          assertInteractable(element);
+          assertReviewed(element, command);
           (element as HTMLElement).click();
           return { clicked: true, beforeUrl: before, label: labelFor(element) };
         } finally {
@@ -859,7 +902,7 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
         assertReplayTarget(element, command.replay);
         (element as HTMLElement).focus({ preventScroll: true });
         assertReplayTarget(element, command.replay);
-        assertReviewed(element, command.refId, command.expectedTarget);
+        assertReviewed(element, command);
         if (contentEditable) setContentEditableValue(element as HTMLElement, next);
         else setNativeValue(element as HTMLInputElement | HTMLTextAreaElement, next);
         const actual = contentEditable ? element.textContent ?? "" : (element as HTMLInputElement | HTMLTextAreaElement).value;
@@ -871,7 +914,7 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
         assertInteractable(element);
         if (!(element instanceof HTMLSelectElement)) throw new Error("The target is not a select control.");
         assertReplayTarget(element, command.replay);
-        assertReviewed(element, command.refId, command.expectedTarget);
+        assertReviewed(element, command);
         const matches = Array.from(element.options).filter((item) => command.replay
           ? text(item.textContent) === command.value
           : item.value === command.value || text(item.textContent) === command.value);
@@ -893,7 +936,7 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
         }
         if (element.type === "radio" && !command.checked) throw new Error("A radio button cannot be unchecked directly.");
         assertReplayTarget(element, command.replay);
-        assertReviewed(element, command.refId, command.expectedTarget);
+        assertReviewed(element, command);
         if (element.checked !== command.checked) element.click();
         if (element.checked !== command.checked) throw new Error("The page rejected the requested checked state.");
         return { checked: element.checked, label: labelFor(element) };
@@ -918,7 +961,7 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
         assertInteractable(element);
         if (isSensitive(element)) throw new Error("Browser Control will not interact with sensitive fields.");
         element.focus({ preventScroll: true });
-        assertReviewed(element, command.refId, command.expectedTarget);
+        assertReviewed(element, command);
         if (command.key === "Tab") {
           const focusable = querySelectorAllDeep("a[href],button,input,textarea,select,[tabindex]:not([tabindex='-1'])")
             .filter(isVisible) as HTMLElement[];
@@ -956,7 +999,7 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
           const invalid = Array.from(form.querySelectorAll(":invalid")).slice(0, 10).map(labelFor);
           return { submitted: false, validationFailed: true, invalidFields: invalid };
         }
-        assertReviewed(element, command.refId, command.expectedTarget);
+        assertReviewed(element, command);
         const submitter = submitterFor(element);
         const destination = formDestination(form, submitter);
         form.requestSubmit(submitter ?? undefined);
@@ -964,6 +1007,9 @@ if (!executorGlobal.__codexPageExecutorInstalled) {
       }
     }
   }
+
+  window.navigation?.addEventListener("currententrychange", clearSnapshotsAfterNavigation);
+  window.addEventListener("pagehide", () => snapshots.clear());
 
   chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id || sender.tab !== undefined || !message || typeof message !== "object") return false;

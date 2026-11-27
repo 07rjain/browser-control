@@ -318,6 +318,7 @@ describe("packaged page executor", () => {
     document.body.innerHTML = `<form role="search" aria-label="Search"><input name="q" value="blue otter"><button type="submit">Search</button></form>`;
     const target = describeLabel("Search");
     const submit = vi.spyOn(document.querySelector("form")!, "requestSubmit").mockImplementation(() => undefined);
+    command({ action: "INSPECT" });
     (document.querySelector("input") as HTMLInputElement).value = "changed after worker validation";
     expect(() => command({ action: "SUBMIT", refId: target.refId, snapshotId: target.snapshotId, expectedTarget: JSON.stringify(target) })).toThrow(/reviewed.*changed/);
     expect(submit).not.toHaveBeenCalled();
@@ -340,6 +341,78 @@ describe("packaged page executor", () => {
     expect(command({ action: "DESCRIBE", snapshotId: inspection.snapshotId, refId: save?.refId })).toEqual(
       expect.objectContaining({ label: "Save", tag: "button" }),
     );
+  });
+
+  it("clicks the original control after a second inspection reorders its references", () => {
+    document.body.innerHTML = `<button id="preview">Preview</button>`;
+    const original = command<Inspection>({ action: "INSPECT" });
+    const refId = original.elements.find(({ label }) => label === "Preview")?.refId;
+    const preview = vi.fn();
+    const other = vi.fn();
+    document.querySelector("#preview")!.addEventListener("click", preview);
+    document.body.insertAdjacentHTML("afterbegin", `<button id="other">Other</button>`);
+    document.querySelector("#other")!.addEventListener("click", other);
+    const latest = command<Inspection>({ action: "INSPECT" });
+    expect(latest.snapshotId).not.toBe(original.snapshotId);
+    expect(latest.elements.find(({ refId: id }) => id === refId)?.label).toBe("Other");
+
+    expect(command({ action: "CLICK", snapshotId: original.snapshotId, refId })).toMatchObject({ clicked: true, label: "Preview" });
+    expect(preview).toHaveBeenCalledOnce();
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it("rejects older references when the control changes or the page navigates", () => {
+    document.body.innerHTML = `<button id="preview">Preview</button>`;
+    const button = document.querySelector("button")!;
+    const clicked = vi.fn();
+    button.addEventListener("click", clicked);
+    const original = command<Inspection>({ action: "INSPECT" });
+    button.textContent = "Different action";
+    const changed = command<Inspection>({ action: "INSPECT" });
+    expect(() => command({ action: "CLICK", snapshotId: original.snapshotId, refId: original.elements[0].refId })).toThrow(/element changed/);
+
+    const url = location.href;
+    try {
+      history.pushState(null, "", "?different-route");
+      expect(() => command({ action: "CLICK", snapshotId: changed.snapshotId, refId: changed.elements[0].refId })).toThrow(/stale/);
+    } finally {
+      history.replaceState(null, "", url);
+    }
+    expect(clicked).not.toHaveBeenCalled();
+  });
+
+  it("rejects expired snapshots and does not retarget an older reference to a replacement", () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    try {
+      document.body.innerHTML = `<button id="preview">Preview</button>`;
+      const original = command<Inspection>({ action: "INSPECT" });
+      const button = document.querySelector("button")!;
+      const replacement = button.cloneNode(true);
+      const clicked = vi.fn();
+      replacement.addEventListener("click", clicked);
+      button.replaceWith(replacement);
+      now.mockReturnValue(2_000);
+      const latest = command<Inspection>({ action: "INSPECT" });
+      expect(() => command({ action: "CLICK", snapshotId: original.snapshotId, refId: original.elements[0].refId })).toThrow(/element changed/);
+      expect(clicked).not.toHaveBeenCalled();
+      now.mockReturnValue(33_000);
+      command({ action: "INSPECT" });
+      expect(() => command({ action: "CLICK", snapshotId: latest.snapshotId, refId: latest.elements[0].refId })).toThrow(/expired/);
+      expect(clicked).not.toHaveBeenCalled();
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("stops before clicking when focus changes the link destination", () => {
+    document.body.innerHTML = `<a href="/preview">Preview</a>`;
+    const link = document.querySelector("a")!;
+    const clicked = vi.fn((event: Event) => event.preventDefault());
+    link.addEventListener("click", clicked);
+    link.addEventListener("focus", () => { link.href = "/other"; });
+    const inspection = command<Inspection>({ action: "INSPECT" });
+    expect(() => command({ action: "CLICK", snapshotId: inspection.snapshotId, refId: inspection.elements[0].refId })).toThrow(/element changed/);
+    expect(clicked).not.toHaveBeenCalled();
   });
 
   it("rebinds a uniquely identifiable control replaced by a reactive render", () => {
