@@ -42,7 +42,7 @@ export type ElementRef = z.infer<typeof elementRefSchema>;
 
 const idempotencySchema = z.object({ idempotencyKey: z.string().min(8).max(160) });
 
-export const inspectArgumentsSchema = idempotencySchema.extend({}).strict();
+export const inspectArgumentsSchema = idempotencySchema.partial().strict();
 export const clickArgumentsSchema = idempotencySchema.extend({ ref: elementRefSchema }).strict();
 export const fillArgumentsSchema = idempotencySchema
   .extend({

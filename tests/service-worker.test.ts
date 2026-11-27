@@ -794,7 +794,7 @@ describe("service-worker browser orchestration", () => {
       callId: "call-inspect",
       namespace: "page" as const,
       tool: "inspect" as const,
-      arguments: { idempotencyKey: "inspect-00000001" },
+      arguments: {},
     };
     await serviceWorkerTestHooks.handleDynamicToolCall(inspectCall);
     const browserState = await serviceWorkerTestHooks.routeRequest({ type: "BROWSER_STATE_READ", requestId: requestId() }) as { prompts: Array<{ type: string; data: { callId: string; originPattern: string } }> };
@@ -905,6 +905,19 @@ describe("service-worker browser orchestration", () => {
       { tabId: 12, active: false },
       { tabId: 77, active: true },
     ]);
+    const inspectOpened = { ...inspectCall, requestId: 16, threadId: "thread-3", turnId: "turn-3", callId: "inspect-opened" };
+    const inspectionCount = () => sendMessage.mock.calls.filter(([tabId, command]) => tabId === 77 && command.action === "INSPECT").length;
+    await serviceWorkerTestHooks.handleDynamicToolCall(inspectOpened);
+    await serviceWorkerTestHooks.handleDynamicToolCall({ ...inspectOpened, requestId: 17 });
+    expect(inspectionCount()).toBe(1);
+    await serviceWorkerTestHooks.handleDynamicToolCall({ ...inspectOpened, requestId: 18, callId: "inspect-opened-again" });
+    expect(inspectionCount()).toBe(2);
+    await serviceWorkerTestHooks.handleDynamicToolCall({ ...inspectOpened, requestId: 19, callId: "inspect-wrong-tab", arguments: { tabId: 12 } });
+    expect(inspectionCount()).toBe(2);
+    expect(nativeRequests).toContainEqual(expect.objectContaining({
+      method: "tool.respond",
+      params: { requestId: 19, success: false, result: { error: expect.stringContaining("Retry with {}") } },
+    }));
     await serviceWorkerTestHooks.routeRequest({
       type: "CHAT_INTERRUPT",
       requestId: requestId(),

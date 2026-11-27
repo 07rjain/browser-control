@@ -324,6 +324,7 @@ function readAccount(): Promise<z.infer<typeof accountResponseSchema>> {
 function toolKey(call: BrowserToolCall): string {
   if (call.namespace === "page") {
     const args = parsePageToolArguments(call);
+    if (args.idempotencyKey === undefined) return `page-inspect:${taskKey(call)}:${call.callId}`;
     return `page:${call.threadId}:${call.turnId}:${args.idempotencyKey}`;
   }
   return call.callId;
@@ -1064,8 +1065,11 @@ async function handleDynamicToolCall(input: unknown): Promise<void> {
   if (retiredTasks.has(taskKey(call))) return;
   let key: string;
   try { key = toolKey(call); } catch {
-    await respondToTool(call, false, { error: "The page tool arguments were rejected by policy." }).catch(() => undefined);
-    await storeActivity(call, "failed", { error: "The page tool arguments were rejected by policy." });
+    const error = call.namespace === "page" && call.tool === "inspect"
+      ? "Invalid page.inspect arguments. Retry with {} to inspect the task's selected tab."
+      : "The page tool arguments were rejected by policy.";
+    await respondToTool(call, false, { error }).catch(() => undefined);
+    await storeActivity(call, "failed", { error });
     return;
   }
   const inProgress = processingCalls.get(key);
