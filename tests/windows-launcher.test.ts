@@ -12,6 +12,8 @@ const compiler = process.platform === "win32" && windowsRoot
       join(windowsRoot, "Microsoft.NET", "Framework", "v4.0.30319", "csc.exe"),
     ].find(existsSync)
   : undefined;
+const compileTimeoutMs = 20_000;
+const launcherTimeoutMs = 3_000;
 
 describe("Windows native-host launcher", () => {
   it.skipIf(process.platform !== "win32")("compiles and forwards a message while stdin stays open", async () => {
@@ -29,14 +31,14 @@ describe("Windows native-host launcher", () => {
         codexPath: "",
         sidebarHome: join(directory, ".codex-sidebar"),
       }));
-      execFileSync(compiler, ["/nologo", "/optimize+", `/out:${executable}`, source]);
+      execFileSync(compiler, ["/nologo", "/optimize+", `/out:${executable}`, source], { timeout: compileTimeoutMs });
 
       launcher = spawn(executable, [], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
       const child = launcher;
       let stderr = "";
       child.stderr.on("data", (chunk) => { stderr += chunk.toString("utf8"); });
       const forwarded = new Promise<string>((resolve, reject) => {
-        const timeout = setTimeout(() => reject(new Error(`Launcher did not forward before stdin closed. ${stderr}`)), 3_000);
+        const timeout = setTimeout(() => reject(new Error(`Launcher did not forward before stdin closed. ${stderr}`)), launcherTimeoutMs);
         child.stdout.once("data", (chunk) => {
           clearTimeout(timeout);
           resolve(chunk.toString("utf8"));
@@ -54,7 +56,7 @@ describe("Windows native-host launcher", () => {
       expect(await forwarded).toBe("ping");
       child.stdin.end();
       await new Promise<void>((resolve, reject) => {
-        const timeout = setTimeout(() => reject(new Error(`Launcher did not exit after stdin closed. ${stderr}`)), 3_000);
+        const timeout = setTimeout(() => reject(new Error(`Launcher did not exit after stdin closed. ${stderr}`)), launcherTimeoutMs);
         child.once("close", (code) => {
           clearTimeout(timeout);
           if (code === 0) resolve();
@@ -68,5 +70,5 @@ describe("Windows native-host launcher", () => {
       }
       rmSync(directory, { recursive: true, force: true });
     }
-  });
+  }, compileTimeoutMs + 2 * launcherTimeoutMs + 4_000);
 });
