@@ -20,7 +20,14 @@ let stderr = "";
 try {
   if (process.platform === "win32") {
     const quote = (value) => `'${value.replaceAll("'", "''")}'`;
-    execFileSync("powershell.exe", ["-NoProfile", "-Command", `Expand-Archive -LiteralPath ${quote(archive)} -DestinationPath ${quote(extracted)}`]);
+    // Use the two-argument Framework API directly. Newer Archive modules can
+    // load under Windows PowerShell but call an overload it does not support.
+    const extract = [
+      "$ErrorActionPreference = 'Stop'",
+      "Add-Type -AssemblyName System.IO.Compression.FileSystem",
+      `[System.IO.Compression.ZipFile]::ExtractToDirectory(${quote(archive)}, ${quote(extracted)})`,
+    ].join("; ");
+    execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", extract]);
   } else execFileSync("unzip", ["-q", archive, "-d", extracted]);
   child = spawn(process.execPath, [join(extracted, name, "bridge", "native-host.mjs")], {
     env: { ...process.env, BROWSER_CONTROL_TEST_HOME: "1", CODEX_SIDEBAR_HOME: home },
