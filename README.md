@@ -1,13 +1,11 @@
 # Browser Control
 
-Version **0.3.12** fixes Stop during multi-step browser tasks. The side panel
-sends one interrupt, the companion safely handles duplicate requests, and late
-updates cannot restart the stopped response. A stopped notice explains that
-completed actions remain and the remaining steps were canceled. See
-[0.3.12 release notes](docs/RELEASE_0.3.12.md).
+**Browser Control 0.3.13** adds local replay for eligible taught skills, optional
+local MCP lookup tools, and simpler browser calls and recovery. See the
+[changelog](CHANGELOG.md) and [0.3.13 release notes](docs/RELEASE_0.3.13.md).
 
-The portable `browser-control-companion-0.3.12.zip` supports **Linux, macOS, and
-Windows**. Update the extension and companion for the complete fix, then fully
+The portable companion supports **Linux, macOS, and Windows**. Use extension
+and companion **0.3.13** together for the new features, then fully
 restart Chrome or Brave. A Chrome Web Store update cannot replace the native
 companion already installed on the computer. Sign-in, memory, and skills are
 preserved; this release adds no native auto-updater.
@@ -62,15 +60,15 @@ Manual attachment checks: prepare and remove images/text/Markdown; preview text 
 
 ## Teach a skill
 
-In development builds with the matching companion, eligible recordings offer **Replay in current tab** under **Settings → Skills**. Open the page you recorded, select the replay, and enter fresh values for any text fields. The sidebar shows progress and lets you stop. A completed replay runs entirely in the browser and companion with no model request. Use the skill in chat for workflows with additional instructions, page changes, or actions that require review. See the [research and benchmark](docs/SKILL_REPLAY_BENCHMARK.md).
+With version 0.3.13 and the matching companion, eligible recordings offer **Replay in current tab** under **Settings → Skills**. Open the page you recorded, select the replay, and enter fresh values for any text fields. The sidebar shows progress and lets you stop. A completed replay runs entirely in the browser and companion with no model request. Use the skill in chat for workflows with additional instructions, page changes, or actions that require review. See the [research and benchmark](docs/SKILL_REPLAY_BENCHMARK.md).
 
-Eligible read-only recordings can also be [called through local MCP](docs/SKILL_MCP.md). Browser Control verifies the result and can repair a renamed final button through Codex.
+Eligible lookup recordings can also be [called through local MCP](docs/SKILL_MCP.md) after you enable a recording. Browser Control checks the linked result region and can repair a renamed final button through Codex.
 
 Use **Record a skill**, describe when it should run, and demonstrate the task on an authorized page. Recordings retain up to **120 steps**; generated and saved skill documents support **240,000 characters**. The review shows step and character counts, lets you remove steps and choose examples, and saves only when you select **Save skill**.
 
 Ask **“Help me record a skill”** to have the answering model call `skills.offer_recording`. No earlier task failure is required. The model can also offer recording when it cannot finish a supported workflow and learning from your demonstration would help. Only this explicit tool call adds **Record skill** centered directly below the answer, with **Copy** and **Fork** on a separate row underneath, after its turn ends. The enabled button uses the composer's blue/purple animated border; reduced motion uses a static highlight. Failure messages alone do not add the button. The model is instructed to avoid offers for prohibited actions, denied permissions, authentication/network failures, and cancellation. Offers are limited to one per turn, tied to the active chat, and removed on Stop. Use the adjacent **×** to dismiss an offer; dismissal stays with the saved conversation.
 
-Select **Record skill** to open the existing recording form with an editable description. If you have not described the workflow, the form opens blank; **Start recording** stays disabled until you describe it. The button stays available after opening or canceling the form, including after reloading the extension, and is disabled during a task or recording. Recording starts only when you select **Start recording**; page grants, review, and **Save skill** remain required. The offer grants no browser access and writes no skill. The default system prompt explains when to offer teaching. Refreshed app/tool guidance also reaches resumed chats after refreshing the companion and reloading the extension; existing conversation base prompts and saved custom system prompts are preserved.
+Select **Record skill** to open the existing recording form with an editable description. If you have not described the workflow, the form opens blank; **Start recording** stays disabled until you describe it. The button stays available after opening or canceling the form, including after reloading the extension, and is disabled during a task or recording. Recording starts only when you select **Start recording**; page grants, review, and **Save skill** remain required. The offer grants no browser access and writes no skill. The companion guidance explains when to offer teaching. Refreshed app/tool guidance also reaches resumed chats after refreshing the companion and reloading the extension; existing conversation base prompts and saved custom system prompts are preserved.
 
 General capability answers are instructed to cover chat, writing and equations; explicitly attached pages, images, text, Markdown and visual PDFs; supervised browser actions and tab management; recording, reusing and managing local skills; and model, prompt, permission and chat controls. A capability question alone does not offer recording or inspect your browser or skill bodies.
 
@@ -106,7 +104,7 @@ Manual Chrome 155.0.8059.82 validation used unpacked ID `mpdfhhhjgbpdpfnkjbnboeb
 
 The MVP and supervised browser controls are available on the Chrome Web Store. The desktop native companion is distributed separately from the public support site. Manual Chrome validation and reliability hardening on dynamic applications such as Google Calendar remain release gates for updates.
 
-Known limitation: `page.inspect` currently returns the first 80 visible interactive controls in document order. Dense pages can place the requested control beyond that limit, so Codex may report that it cannot see or click a control that is visibly present. Active-dialog and viewport prioritization are not implemented yet.
+An unfiltered `page.inspect` returns up to 80 visible interactive controls and prioritizes dialogs and the viewport. Ask the model to search for the control by label when the overview is truncated.
 
 Product scope and delivery decisions live in:
 
@@ -191,18 +189,6 @@ registration is written to that user's `HKCU`. A clean Windows x64 checkout at
 Chrome/Brave registration checks. A working sidebar reply was user-reported,
 not independently captured. Linux still needs real-desktop validation; neither
 platform has a public companion download yet.
-
-### Pomerado test build on macOS
-
-On `feat/recorded-skill-replay`, use Node.js 24 and run:
-
-```sh
-npm ci
-npm run build:pomerado
-npm run install:pomerado
-```
-
-Open `chrome://extensions`, enable **Developer mode**, and use **Load unpacked** to select `dist-pomerado`. Chrome shows **brower-control-pomerado** with the ID `jmklcmdcbolamcjlndilpcnepidhmijp`. It can run alongside the Store extension and uses its own sign-in and skills under `~/.codex-sidebar-pomerado`. After rebuilding, choose **Reload** on its extension card. See [local MCP setup](docs/SKILL_MCP.md) to call a taught skill from an MCP client.
 
 ## First sign-in
 

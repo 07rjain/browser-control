@@ -10,7 +10,7 @@ The public implementation builds browser operations. Its local host documentatio
 
 The existing Teach a Skill flow saves a reviewed demonstration as `SKILL.md`. When the user asks for the skill in chat, Codex reads the instructions, inspects the page, and issues browser calls. The prototype also compiles eligible demonstrations into a versioned local sequence. Its steps describe clicks, fills, native selects, and native checkboxes or radio buttons using roles and accessible names. Text field values come from the person starting the replay each time.
 
-Use **Record skill**, demonstrate the task, review, and save. Open the same page and select **Settings → Skills → Replay in current tab**. The feature requires the extension and companion built from this branch. Each action resolves a unique live element outside the usual 80-control inspection result, creates a fresh opaque reference, and runs through the existing executor. A short wait handles a control that renders after the previous step.
+Use **Record skill**, demonstrate the task, review, and save. Open the same page and select **Settings → Skills → Replay in current tab**. Use Browser Control and companion 0.3.13 or later. Each action resolves a unique live element, creates a fresh opaque reference, and runs through the existing executor. A short wait handles a control that renders after the previous step.
 
 Run time is bound to the starting tab, its loaded document and URL, its existing browser-control permission, and the configured action budget. Missing or ambiguous targets, navigation, reloading, and actions that require review stop the sequence. The sidebar shows progress and Stop. The feature covers complete single-page recordings without extra instructions. Multi-page, free-form, and consequential workflows remain available in chat. The replay file stays beside the original skill, and supplied values stay out of the file.
 
@@ -24,7 +24,7 @@ Ran three fresh-page trials per workflow per mode on local Chromium **156.0.8078
 | Find and click the last of 97 visible controls | 0/3 · no result | 3/3 · 383 ms | 11,878 | 0 |
 | Click a second control after it renders | 3/3 · 1,453 ms | 3/3 · 1,069 ms | 1,974 | 0 |
 
-The dense dashboard fits in the viewport. The capped inspection included the target’s name in page text but omitted its actionable reference. Replay obtained a unique reference directly, and an additional test verified scrolling to an exact offscreen control.
+The dense dashboard fits in the viewport. The capped baseline inspection included the target’s name in page text but omitted its actionable reference. Replay obtained a unique reference directly, and an additional test verified scrolling to an exact offscreen control. The later label-search option in 0.3.13 was outside this comparison.
 
 The tokenizer estimates cover the actual user text, tool arguments, skill text, and browser-tool results using `o200k_base`. They exclude inference, tool schema definitions, system instructions, caching, and protocol framing. The current Browser Control ChatGPT session rejected the live run because its refresh token was revoked. The scripted comparison measures browser execution and payload size. Replay performed no model turns during recording, saving, or execution. [Raw measurements](skill-replay-benchmark-results.json)
 

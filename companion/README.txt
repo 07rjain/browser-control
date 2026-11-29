@@ -30,6 +30,10 @@ Install or update
 3. Run: node scripts/install-native-host.mjs
 4. Restart Chrome or Brave, then reopen Browser Control.
 
+Use the companion version that matches the extension. Version 0.3.13 adds
+local skill replay and optional MCP lookup tools. Start a new Browser Control
+chat to use the updated default prompt and browser tool arguments.
+
 Verify
 ------
 

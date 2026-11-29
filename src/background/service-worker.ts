@@ -1,5 +1,4 @@
 import { z } from "zod";
-import pomerado from "../shared/pomerado-build.json";
 import { createExtensionUpdater } from "./extension-updates";
 import { attachmentSummarySchema } from "../shared/attachments";
 import { memoryStateSchema } from "../shared/memory";
@@ -71,7 +70,7 @@ import {
   type DynamicToolCall,
 } from "./tab-tools";
 
-const NATIVE_HOST = import.meta.env.MODE === "pomerado" ? pomerado.nativeHost : "com.codex.sidebar";
+const NATIVE_HOST = "com.codex.sidebar";
 const NATIVE_TIMEOUT_MS = 30_000;
 const COMPLETED_KEY = "codexSidebarCompletedToolCalls";
 const ACTIVITY_KEY = "codexSidebarBrowserActivities";

@@ -488,6 +488,7 @@ Do not request persistent required `<all_urls>`, `history`, `bookmarks`, `downlo
 
 - Let the user test and explicitly enable one recorded lookup in Skills settings. Publish a typed tool for a local MCP client while the originating sidebar and linked document remain open. Inputs come from recorded text fields. The response contains the verified result text and replay revision.
 - At run time, require a fresh update of the named results region containing the requested input values. Use the existing site permissions, browser action budget, and cancellation.
+- Treat this as a rendered-text check. Recommend pages whose results region changes directly to the final answer because intermediate updates can echo the input before the rows change.
 - If the final button disappears, ask Codex to pick a replacement from bounded visible button names. Compare the existing example and verify the caller’s input before saving a new revision. Persist only the validated button change. The tool remains scoped to lookup workflows and the linked tab.
 
 ### Local memory — Automatic memory and incognito chats

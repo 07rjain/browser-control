@@ -2,7 +2,7 @@
 
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -43,8 +43,7 @@ import {
 const MAX_NATIVE_MESSAGE_BYTES = 1024 * 1024;
 const companionVersion = JSON.parse(readFileSync(new URL("./version.json", import.meta.url), "utf8")).version;
 const DATA_ROOT_MARKER = "browser-control-data-v1\n";
-const pomerado = process.argv.includes("--pomerado");
-const defaultSidebarHome = resolve(join(homedir(), pomerado ? ".codex-sidebar-pomerado" : ".codex-sidebar"));
+const defaultSidebarHome = resolve(join(homedir(), ".codex-sidebar"));
 const sidebarHome = resolve(process.env.CODEX_SIDEBAR_HOME ?? defaultSidebarHome);
 const workspace = join(sidebarHome, "workspace");
 const dataRootMarker = join(sidebarHome, ".browser-control-data-root");
@@ -59,9 +58,6 @@ if (sidebarHome !== defaultSidebarHome && !allowedTestHome) {
 }
 
 function initializeDataRoot() {
-  if (pomerado && lstatSync(sidebarHome, { throwIfNoEntry: false })?.isSymbolicLink()) {
-    throw new Error("The Pomerado test data directory must not be a symbolic link.");
-  }
   mkdirSync(sidebarHome, { recursive: true, mode: 0o700 });
   if (existsSync(dataRootMarker) && readFileSync(dataRootMarker, "utf8") !== DATA_ROOT_MARKER) {
     throw new Error("Browser Control data-directory ownership marker is invalid.");

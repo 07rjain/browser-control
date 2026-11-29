@@ -71,7 +71,7 @@ permissions, account behavior, memory behavior, or user data collection change.
 
 1. Update `package.json`, both package-lock root versions, `public/manifest.json`,
    `bridge/version.json`, and `companionVersion` in `scripts/install-native-host.mjs`. Update release
-   notes and any Store privacy/listing disclosures as needed; merge to main.
+   notes, `CHANGELOG.md`, and any Store privacy/listing disclosures as needed; merge to main.
 2. Create tag `vX.Y.Z` at that main commit and **publish its stable GitHub Release**.
    Drafts/prereleases do not deploy. All 18 desktop compatibility jobs must pass
    again at the validated commit before publication.

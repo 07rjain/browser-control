@@ -1,9 +1,8 @@
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { resolve } from "node:path";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import pomerado from "./src/shared/pomerado-build.json" with { type: "json" };
 
 function pdfAssets(): Plugin {
   const directories = ["cmaps", "standard_fonts", "wasm"];
@@ -26,27 +25,8 @@ function pdfAssets(): Plugin {
   };
 }
 
-function pomeradoBranding(): Plugin {
-  return {
-    name: "pomerado-test-build",
-    apply: "build",
-    transformIndexHtml(html) {
-      return html.replace("<title>Browser Control</title>", `<title>${pomerado.name}</title>`);
-    },
-    writeBundle(options) {
-      if (!options.dir) throw new Error("The Pomerado build requires an output directory.");
-      const path = resolve(options.dir, "manifest.json");
-      const manifest = JSON.parse(readFileSync(path, "utf8"));
-      manifest.name = pomerado.name;
-      manifest.key = pomerado.key;
-      manifest.action.default_title = `Open ${pomerado.name}`;
-      writeFileSync(path, JSON.stringify(manifest, null, 2) + "\n");
-    },
-  };
-}
-
-export default defineConfig(({ mode }) => ({
-  plugins: [react(), pdfAssets(), mode === "pomerado" ? pomeradoBranding() : null],
+export default defineConfig({
+  plugins: [react(), pdfAssets()],
   resolve: {
     // KaTeX's browser HTML parser inserts styled markup into a template, which
     // violates extension CSP. Use its pure parser and let React create the DOM.
@@ -58,7 +38,7 @@ export default defineConfig(({ mode }) => ({
     // Chrome extension pages can reject Vite's generated modulepreload links as
     // cross-world resources. Static module imports still load the shared chunks.
     modulePreload: false,
-    outDir: mode === "pomerado" ? "dist-pomerado" : "dist",
+    outDir: "dist",
     emptyOutDir: true,
     rollupOptions: {
       input: {
@@ -81,4 +61,4 @@ export default defineConfig(({ mode }) => ({
       },
     },
   },
-}));
+});

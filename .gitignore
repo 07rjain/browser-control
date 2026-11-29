@@ -1,6 +1,5 @@
 node_modules/
 dist/
-dist-pomerado/
 release/
 coverage/
 *.tsbuildinfo

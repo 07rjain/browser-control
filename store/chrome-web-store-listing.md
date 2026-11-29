@@ -48,6 +48,8 @@ Key features:
   conversation from an earlier response.
 - Record a browser demonstration, review its steps, and save it as a local skill
   for later matching requests. Settings can disable or delete saved skills.
+- Replay eligible single-page skills with fresh inputs. Enable eligible saved
+  lookups for a local MCP client from Skills settings.
 - Ask to record a skill or use a contextual Record skill offer. Record up to
   120 steps; capture starts only after you select Start recording.
 - Read locally typeset mathematical equations and edit the main chat system
@@ -212,7 +214,11 @@ that sensitive fields and transactions are refused.
 OpenAI's Codex service receives prompts and user-attached or browser-tool-returned
 context and selected saved memories under the user's authenticated account. It also receives the names and
 descriptions of enabled local skills, and the instructions of a selected skill
-when a matching request uses it. The publisher does not operate
+when a matching request uses it. Local skill replay makes no model request.
+When the user enables an MCP lookup, an authenticated local client can receive
+text from its linked results region. Repair can send the old button name and
+candidate labels to Codex. Lookup inputs and result text stay out of repair prompts.
+The publisher does not operate
 a telemetry, analytics, advertising, or transcript-storage server. Chrome Native
 Messaging between the extension and companion remains local to the computer.
 

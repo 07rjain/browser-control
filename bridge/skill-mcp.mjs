@@ -83,5 +83,5 @@ export function serveSkillMcp(home) {
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-  serveSkillMcp(join(homedir(), process.argv.includes("--pomerado") ? ".codex-sidebar-pomerado" : ".codex-sidebar"));
+  serveSkillMcp(join(homedir(), ".codex-sidebar"));
 }
