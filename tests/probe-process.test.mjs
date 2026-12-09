@@ -19,6 +19,9 @@ it("waits for inherited streams to close when a CLI wrapper already exited", asy
   child.stderr.on("data", chunk => { stderr += chunk; });
   try {
     await once(child, "exit");
+    const shutdown = stopProbeProcess(child);
+    expect(stopProbeProcess(child)).toBe(shutdown);
+    await shutdown;
     await stopProbeProcess(child);
     expect(output, stderr || "The descendant must finish before cleanup returns.").toContain("descendant finished");
     expect(child.stdout.closed).toBe(true);
