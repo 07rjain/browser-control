@@ -153,6 +153,7 @@ If this gate fails, stop and request a product decision. Do not improvise authen
 
 - Empty or whitespace-only messages cannot be submitted.
 - The composer remains responsive while a turn streams.
+- The composer offers **Fast** when the companion reports support for the selected chat model. Fast is off by default, saves the user's preference locally, and discloses higher Codex usage. Speed applies to the submitted turn and is preserved on retry. It adds no browser permissions or data sharing.
 - User and assistant messages are visually distinct and rendered safely without executable HTML.
 - Markdown supports, at minimum, paragraphs, lists, links, inline code, and fenced code blocks.
 - Render inline and display LaTeX equations with the existing Markdown pipeline plus packaged remark-math/KaTeX. Support dollar and backslash delimiters, retain literal code and common currency text, keep incomplete/invalid expressions readable, expose MathML, and scroll wide display equations within the answer. Preserve original Markdown for Copy, history and forks. Keep KaTeX untrusted, bound macro expansion and size, package fonts locally, and parse generated markup without DOM HTML insertion or a CSP relaxation. No Chrome permission or external rendering service is added.

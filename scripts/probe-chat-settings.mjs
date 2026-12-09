@@ -132,7 +132,8 @@ export async function probeChatSettings(codexBinary) {
     };
     const firstTurn = await send(started.threadId, custom);
     const model = (await client.request("models.list")).models.find((entry) => entry.id === "gpt-5.5");
-    if (model?.supportsFastMode) {
+    const fastModeVerified = model?.supportsFastMode === true;
+    if (fastModeVerified) {
       await send(started.threadId, custom, true);
       await send(started.threadId, custom, false);
     }
@@ -193,7 +194,7 @@ export async function probeChatSettings(codexBinary) {
     assert.equal(existsSync(join(home, "chat-settings.json")), false);
     assert.equal(existsSync(join(home, "memory.json")), false);
     assert.deepEqual(await client.request("chat.settingsRead"), defaults);
-    return { newChat: true, existingChatPreserved: true, restart: true, fork: true, reset: true, invalidPrompts: true, deleteAll: true, modelRecordingOffer: true, memoryProtocol: true, incognito: true, requests: bodies.length };
+    return { newChat: true, existingChatPreserved: true, restart: true, fork: true, reset: true, invalidPrompts: true, deleteAll: true, modelRecordingOffer: true, memoryProtocol: true, incognito: true, fastModeVerified, requests: bodies.length };
   } finally {
     await client?.close();
     provider.closeAllConnections();
