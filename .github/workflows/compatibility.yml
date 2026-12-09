@@ -76,14 +76,23 @@ jobs:
       - run: node scripts/smoke-memory.mjs
 
   reviewer-compatibility:
-    name: Reviewer / ${{ matrix.os }} / Codex ${{ matrix.codex }}
-    runs-on: ${{ matrix.os }}
+    name: Reviewer / ${{ matrix.runner || matrix.os }} / Codex ${{ matrix.codex }}
+    runs-on: ${{ matrix.runner || matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         codex: [0.164.0, 0.165.0, 0.169.0, 0.172.0]
+        include:
+          # Cover Intel and ARM64 macOS and distribute the reviewer probes
+          # across both hosted pools.
+          - os: macos-latest
+            codex: 0.164.0
+            runner: macos-15-intel
+          - os: macos-latest
+            codex: 0.165.0
+            runner: macos-15-intel
     steps:
       - uses: actions/checkout@v7
         with:
