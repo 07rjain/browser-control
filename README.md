@@ -259,7 +259,7 @@ to delete Browser Control data or reinstall the companion for a revoked token.
 
 The [Desktop compatibility workflow](.github/workflows/compatibility.yml) runs on pull requests, pushes to `main`, and manual dispatch. Feature-branch pushes do not start a second copy of PR checks, and tag pushes do not duplicate the release workflow's checks. A new PR revision cancels that PR's outdated run; main, manual, and release runs are allowed to finish.
 
-Desktop compatibility runs full checks on Ubuntu, Windows, and macOS with Node.js 24 and Codex CLI 0.162.1. It also runs memory checks on Node.js 20 and 24 and Auto review probes on Codex CLI 0.164.0, 0.165.0, 0.169.0, and 0.172.0 across those operating systems. The two older macOS reviewer probes run on Intel, and the newer probes and full macOS checks run on ARM64. The release workflow runs the same matrix at the exact tagged commit before publishing.
+Desktop compatibility runs full checks on Ubuntu, Windows, and macOS with Node.js 24 and Codex CLI 0.162.1. It also runs memory checks on Node.js 20 and 24 and Auto review probes on Codex CLI 0.164.0, 0.165.0, 0.169.0, and 0.172.0 across those operating systems. The release workflow runs the same matrix at the exact tagged commit before publishing. The macOS jobs use hosted Intel runners after GitHub canceled ARM64 jobs in the queue.
 
 | Check | Purpose |
 | --- | --- |
