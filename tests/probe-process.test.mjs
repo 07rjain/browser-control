@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { expect, it } from "vitest";
-import { stopProbeProcess } from "../scripts/probe-process.mjs";
+import { stopProbeProcess } from "../bridge/probe-process.mjs";
 
 it("waits for inherited streams to close when a CLI wrapper already exited", async () => {
   const child = spawn(process.execPath, ["-e", `

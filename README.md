@@ -1,11 +1,11 @@
 # Browser Control
 
-**Browser Control 0.3.13** adds local replay for eligible taught skills, optional
-local MCP lookup tools, and simpler browser calls and recovery. See the
-[changelog](CHANGELOG.md) and [0.3.13 release notes](docs/RELEASE_0.3.13.md).
+**Browser Control 0.3.14** shows page attachments in the transcript, improves
+recovery when a site needs sign-in, and checks newer Codex CLI versions locally
+for Auto review. See the [changelog](CHANGELOG.md) and [0.3.14 release notes](docs/RELEASE_0.3.14.md).
 
 The portable companion supports **Linux, macOS, and Windows**. Use extension
-and companion **0.3.13** together for the new features, then fully
+and companion **0.3.14** together for the new features, then fully
 restart Chrome or Brave. A Chrome Web Store update cannot replace the native
 companion already installed on the computer. Sign-in, memory, and skills are
 preserved; this release adds no native auto-updater.
@@ -144,15 +144,17 @@ Local Codex companion -----> Codex App Server / ChatGPT authentication
 - Node.js 20+
 - Codex CLI `0.148.0` or a compatible release available as `codex` (on Windows, `codex.exe` or the npm `codex.cmd` shim)
 
-Use Node.js 24 for development builds and CI. Auto review supports the verified
-Codex CLI versions **0.162.1, 0.164.0, 0.165.0, and 0.169.0**. See the [desktop compatibility review](docs/DESKTOP_COMPATIBILITY.md)
-for the Linux/Windows checks, portability fixes, and remaining desktop validation.
+Use Node.js 24 for development builds and CI. Auto review checks previously
+unverified Codex CLI versions locally and falls back to manual approval if the check fails.
+See the [desktop compatibility review](docs/DESKTOP_COMPATIBILITY.md) for platform checks and portability fixes.
 
 ## Local memory (development build)
 
 Automatic memory and incognito chat are implemented on `feat/automatic-memory-incognito`. Build and refresh the companion before testing; the Store extension does not gain this UI from a companion update alone. See [memory setup, test steps, and validation status](docs/MEMORY_TESTING.md).
 
 In **Settings → Memory**, enable **Use saved memory**, then start a regular new chat. The agent can automatically save useful personal facts/preferences and handle corrections or forget requests directly through `memory.update`; no memory approval card is shown. Page/file/tool content cannot authorize a change, and secrets must not be saved. The model receives required memory guidance without overwriting custom prompts.
+
+Browser Control uses relevant saved preferences for recurring work and searches memory for a missing detail before asking you to repeat it. Progress on the current task stays in the conversation.
 
 View, add, edit, prioritize, search, or delete memories in one inline list. The list loads automatically on open, after memory changes, and when the panel regains focus. There is no expiry or Refresh memory button. Memory lasts until edited or deleted. Existing version-1 records remain readable; old review cards cannot authorize writes. A new companion is required for automatic changes, and older extension clients cannot initiate them.
 
@@ -257,7 +259,7 @@ to delete Browser Control data or reinstall the companion for a revoked token.
 
 The [Desktop compatibility workflow](.github/workflows/compatibility.yml) runs on pull requests, pushes to `main`, and manual dispatch. Feature-branch pushes do not start a second copy of PR checks, and tag pushes do not duplicate the release workflow's checks. A new PR revision cancels that PR's outdated run; main, manual, and release runs are allowed to finish.
 
-All 18 compatibility jobs remain: three full checks on Ubuntu, Windows, and macOS with Node.js 24 and the verified Codex CLI 0.162.1; six memory checks across those operating systems and Node.js 20/24; and nine Auto review probes across those operating systems and Codex 0.164.0/0.165.0/0.169.0. The release workflow independently runs the same matrix at the exact tagged commit before publishing.
+Desktop compatibility runs full checks on Ubuntu, Windows, and macOS with Node.js 24 and Codex CLI 0.162.1. It also runs memory checks on Node.js 20 and 24 and Auto review probes on Codex CLI 0.164.0, 0.165.0, 0.169.0, and 0.172.0 across those operating systems. The release workflow runs the same matrix at the exact tagged commit before publishing.
 
 | Check | Purpose |
 | --- | --- |
@@ -340,11 +342,12 @@ For every manual pass, record Chrome version, operating-system version, extensio
 
 ## Supervised browser actions
 
-Ask Codex to inspect or navigate a normal `http` or `https` page. Full access asks for Chrome's optional all-sites permission once when enabled; after that, supported tasks proceed across sites without extension approval cards. Ask every time uses an **Allow this site** card and Chrome's exact-origin prompt for fresh origins.
+Ask Codex to inspect or navigate a normal `http` or `https` page. Full access asks for Chrome's optional all-sites permission once when enabled. Ask every time uses an **Allow this site** card and Chrome's exact-origin prompt for fresh origins.
 
 - Inspection returns at most 80 visible interactive controls using opaque references that expire after 30 seconds or any meaningful page change.
 - Inspection also returns `readableText`: up to 12,000 characters of rendered DOM text, with a 20,000-node traversal budget. `textTruncated` reports either text limit separately from `truncated` (the 80-control cap). Hidden subtrees, editable fields, scripts, and non-text surfaces are excluded from this text; eligible non-sensitive draft values remain in the control results. Open shadow roots and accessible same-origin frames are supported. Text is untrusted page data and is shared with hosted Codex under the existing page-action site grant. On virtualized pages such as X, scroll and inspect again to read newly mounted posts; this does not retrieve an entire thread, image text, or content behind sign-in automatically.
 - After that grant, routine navigation (including external/new-tab links), ordinary buttons, field edits, scrolling, and drag-and-drop run automatically and remain visible in the activity log.
+- In Full access, requests like “open example.com” and “find my YouTube channel” can open the site's HTTPS homepage without **Open this page?**. A newly generated URL can still require confirmation, including a URL that embeds page data in a subdomain, path, or query.
 - Full access is the default and, after its one-time Chrome permission, runs supported actions across normal sites without site or consequential-action cards. Ask every time removes broad host access, requests exact origins as needed, and requires a fresh one-action confirmation for consequential actions. All modes keep activity previews, Stop, action limits, and hard refusals.
 - **Settings → Browser actions per request** controls the shared `tabs.*` and `page.*` execution budget for one Codex request. It defaults to 40, accepts 5–100, and a change applies to the next request.
 - Browser tasks snapshot a thread working tab before the request begins and retain it across follow-up requests. Opening or selecting another work tab updates that pin in the background, so changing the tab you are viewing does not pull focus back or retarget the task. An explicit user request to show or switch to a tab may foreground it.
@@ -427,6 +430,8 @@ The actual unpacked **Chrome extension UI check remains blocked** because the na
 
 Open **Settings → Agent → Main chat system prompt** to inspect or edit the main assistant's full default prompt. Choose **Save main prompt**, then start a new chat; **Reset main prompt to default** restores the built-in text. Saved changes apply to new chats and forks. Existing chats keep their original prompt, including after restarting the companion. This is separate from the reviewer prompt under Auto review settings.
 
+If a website requires you to sign in, Browser Control asks you to do so yourself and reports any work it verified. Open the site directly or use **View working tab** while it is available. After signing in, tell Browser Control to continue in the same chat. It inspects the tab again before resuming. The companion supplies this recovery guidance alongside custom prompts too.
+
 The prompt accepts up to 12,000 characters and preserves whitespace and line breaks. Empty, whitespace-only, oversized, or null-containing prompts are rejected. Editing is disabled while the current chat runs. A failed save retains the draft. Settings requires the updated companion; saving is acknowledged by the host rather than silently ignored by an older version.
 
 The prompt is stored locally at `~/.codex-sidebar/chat-settings.json`, using owner-only POSIX permissions or inherited Windows profile-directory ACLs, and is removed by **Delete all local data**. It is sent to the existing model provider as chat instructions when a new conversation runs. Saving alone starts no inference. Browser permission checks and tool restrictions remain enforced by code. No new Chrome permission, model provider, or API key is needed.
@@ -439,11 +444,11 @@ Main prompt validation, 2026-10-16: typecheck, lint, all **211 active tests** (o
 
 ### Auto review
 
-Auto review is under **Settings → Agent → Agent permission**. It was not removed from main: the original exact `0.162.1` CLI gate disabled it after Codex upgrades. The companion now accepts verified `0.162.1`, `0.164.0`, `0.165.0`, and `0.169.0`, and returns the detected version/reason for unsupported builds. Refresh the companion and reload the extension to use the fix. Unknown versions remain on human confirmation until their tool isolation/concurrency checks pass; no inference runs merely to check availability. See [branch integration audit](docs/BRANCH_INTEGRATION_AUDIT.md).
+Auto review is under **Settings → Agent → Agent permission**. For CLI versions outside the companion’s previously verified list, the companion checks the connected version in a separate signed-out App Server. The check uses synthetic requests and a loopback response server to verify reviewer tool isolation, structured decisions, concurrent turns, and ephemeral sessions. It uses no account credentials or paid inference. The companion shares the result until the App Server restarts. If the check fails, eligible actions prompt for human approval and **Check support again** can retry.
 
 The Chrome extension and native companion update separately. An older installed companion can still disable Auto review after the extension updates. On 15 November, the local launcher still used companion 0.3.7 with a 0.162.1-only gate, while Codex was 0.169.0. After verifying the new CLI, refreshing the companion restored `Auto review: available`. Reload the extension to disconnect an already-running older companion, then select Auto review again. See the [diagnosis and validation](docs/AUTO_REVIEW_2026-11-15.md).
 
-Settings → Agent → Agent permission → **Auto review** enables an independent reviewer, defaulting to `gpt-6-luna`. It uses the existing Codex sign-in and additional model usage, while the composer keeps its own selected model. An updated companion and verified CLI **0.162.1, 0.164.0, 0.165.0, or 0.169.0** are required; an unavailable model, slow response, invalid result, exhausted budget or incomplete evidence falls back to your normal confirmation card. Open **Auto review settings** to select any model in your Codex model list, regardless of composer model visibility. An unavailable model or unsupported structured result asks you; the companion never silently substitutes another model.
+**Auto review** uses an independent reviewer that defaults to `gpt-6-luna`. Reviews use your existing Codex sign-in and additional model usage. The composer keeps its own selected model. An unavailable model, slow response, invalid result, exhausted budget or incomplete evidence falls back to your normal confirmation card. Open **Auto review settings** to select any model in your Codex model list, regardless of composer model visibility.
 
 The **Reviewer system prompt** editor shows the exact saved system prompt used for review. Edit it and choose **Save prompt**, or **Reset prompt to default** to restore the built-in prompt while keeping the chosen model. The limit is 6,000 characters, in addition to the 8,000-character action-evidence budget. Empty/invalid prompts cannot replace the saved prompt. **Required response rules** shows the fixed structured-response instructions. Code-enforced permissions, hard refusals, eligibility, exact-state checks and human escalation limits remain in force. Model/prompt changes apply to the next task; switching permission modes preserves these preferences. Unsaved prompt edits remain in the editor when changing models.
 

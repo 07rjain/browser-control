@@ -7,8 +7,8 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { encodeNativeMessage, LengthPrefixedJsonDecoder } from "../bridge/protocol.mjs";
-import { streamResponse } from "./probe-responses.mjs";
-import { stopProbeProcess } from "./probe-process.mjs";
+import { streamResponse } from "../bridge/probe-responses.mjs";
+import { stopProbeProcess } from "../bridge/probe-process.mjs";
 
 function nativeClient(home, codexBinary) {
   const child = spawn(process.execPath, [fileURLToPath(new URL("../bridge/native-host.mjs", import.meta.url))], {
@@ -85,6 +85,8 @@ export async function probeChatSettings(codexBinary) {
     const defaults = await client.request("chat.settingsRead");
     assert.equal(defaults.version, 1);
     assert.match(defaults.systemPrompt, /^You are Browser Control/);
+    assert.match(defaults.systemPrompt, /Use relevant saved memory when available/);
+    assert.match(defaults.systemPrompt, /ask the user to sign in themselves, then reply here/);
     const custom = "  Answer clearly.\nMAIN_PROMPT_FIRST_CHECK.  ";
     const updated = "  Use concise replies.\nMAIN_PROMPT_UPDATED_CHECK.  ";
     await client.request("chat.settingsWrite", { version: 1, systemPrompt: custom });
@@ -117,6 +119,8 @@ export async function probeChatSettings(codexBinary) {
       assert.equal(body.model, "gpt-5.5");
       assert.match(JSON.stringify(body.input), /Do not access local files/);
       assert.match(developerText.join("\n"), /When the user explicitly asks to create, teach, or record a browser skill/);
+      assert.match(developerText.join("\n"), /Use relevant saved facts and preferences to keep recurring work consistent/);
+      assert.match(developerText.join("\n"), /Verify that sign-in gates the requested action before asking for it/);
       const page = body.tools.find((tool) => tool.name === "page");
       const click = page?.tools.find((tool) => tool.name === "click");
       assert.deepEqual(click?.parameters?.required, ["ref"]);
@@ -159,6 +163,7 @@ export async function probeChatSettings(codexBinary) {
     offerMemory = true;
     const memoryTurn = await client.request("chat.send", { threadId: memoryChat.threadId, memoryVersion: 2, clientMessageId: randomUUID(), userText: "Remember my favorite animal is an otter" });
     assert.equal((await client.finished(memoryTurn.turnId)).status, "completed");
+    assert.match(JSON.stringify(bodies.at(-1).input), /Prefer concise answers/);
     assert.ok(client.events.some((event) => event.event === "memory.changed"), "A real Codex dynamic update must reach the local store");
     assert.equal(client.events.some((event) => event.event === "memory.proposed"), false);
     assert.match(JSON.stringify(bodies.at(-1).input.find((item) => item.type === "function_call_output" && item.call_id === "call-memory-probe")), /saved.*true/);

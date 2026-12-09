@@ -1,4 +1,4 @@
-import type { AttachmentSummary } from "../shared/attachments";
+import type { AttachmentSummary, PageAttachmentSummary } from "../shared/attachments";
 import type { SkillRecordingOffer } from "../shared/skill-offer";
 
 export interface ChatMessage {
@@ -9,6 +9,7 @@ export interface ChatMessage {
   failed?: boolean;
   recordingOffer?: SkillRecordingOffer;
   attachments?: AttachmentSummary[];
+  pageAttachment?: PageAttachmentSummary;
 }
 
 export function settleCanceledMessages(messages: ChatMessage[]): ChatMessage[] {

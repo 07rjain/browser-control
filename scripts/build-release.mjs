@@ -52,10 +52,10 @@ try {
   mkdirSync(releaseDir, { recursive: true });
   mkdirSync(join(companionStage, "bridge"), { recursive: true });
   mkdirSync(join(companionStage, "scripts"), { recursive: true });
-  for (const file of ["native-host.mjs", "protocol.mjs", "skills.mjs", "skill-mcp-channel.mjs", "skill-mcp.mjs", "codex-launch.mjs", "login-proxy.mjs", "restricted-threads.mjs", "uploads.mjs", "chat-input.mjs", "turn-interrupts.mjs", "approval-reviewer.mjs", "reviewer-config.json", "version.json", "chat-settings.mjs", "chat-config.json", "memory.mjs", "memory-config.json"]) {
+  for (const file of ["native-host.mjs", "protocol.mjs", "skills.mjs", "skill-mcp-channel.mjs", "skill-mcp.mjs", "codex-launch.mjs", "login-proxy.mjs", "restricted-threads.mjs", "uploads.mjs", "chat-input.mjs", "turn-interrupts.mjs", "approval-reviewer.mjs", "reviewer-compatibility.mjs", "probe-process.mjs", "probe-responses.mjs", "reviewer-config.json", "version.json", "chat-settings.mjs", "chat-config.json", "memory.mjs", "memory-config.json"]) {
     copyFileSync(join(repositoryRoot, "bridge", file), join(companionStage, "bridge", file));
   }
-  for (const file of ["install-native-host.mjs", "uninstall-native-host.mjs", "smoke-installed-host.mjs", "probe-process.mjs", "host-paths.mjs"]) {
+  for (const file of ["install-native-host.mjs", "uninstall-native-host.mjs", "smoke-installed-host.mjs", "host-paths.mjs"]) {
     copyFileSync(join(repositoryRoot, "scripts", file), join(companionStage, "scripts", file));
   }
   copyFileSync(join(repositoryRoot, "companion", "README.txt"), join(companionStage, "README.txt"));

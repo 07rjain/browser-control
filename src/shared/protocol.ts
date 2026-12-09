@@ -1,14 +1,12 @@
 import { z } from "zod";
 import { conversationSnapshotSchema } from "./conversation-state";
-import { attachmentOperationSchema } from "./attachments";
+import { attachmentOperationSchema, pageAttachmentSummarySchema } from "./attachments";
 import { memoryWriteSchema } from "./memory";
 import { chatSettingsSchema } from "./chat-settings";
 import { replayValuesSchema } from "./skill-replay";
 
-export const pageAttachmentSchema = z.object({
-  title: z.string().max(500),
+export const pageAttachmentSchema = pageAttachmentSummarySchema.extend({
   url: z.string().url(),
-  origin: z.string().max(500),
   selectedText: z.string().max(8_000),
   readableText: z.string().max(24_000),
   characterCount: z.number().int().nonnegative(),
@@ -39,7 +37,7 @@ export const uiRequestSchema = z.discriminatedUnion("type", [
   requestBase.extend({ type: z.literal("AUTH_LOGOUT") }),
   requestBase.extend({ type: z.literal("DELETE_ALL_LOCAL_DATA") }),
   requestBase.extend({ type: z.literal("MODELS_READ") }),
-  requestBase.extend({ type: z.literal("AUTO_REVIEW_READ") }),
+  requestBase.extend({ type: z.literal("AUTO_REVIEW_READ"), retry: z.boolean().optional() }),
   requestBase.extend({ type: z.literal("MEMORY_READ") }),
   requestBase.extend({ type: z.literal("MEMORY_WRITE"), change: memoryWriteSchema }),
   requestBase.extend({ type: z.literal("CHAT_SETTINGS_READ") }),

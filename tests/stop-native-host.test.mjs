@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { encodeNativeMessage, LengthPrefixedJsonDecoder } from "../bridge/protocol.mjs";
-import { stopProbeProcess } from "../scripts/probe-process.mjs";
+import { stopProbeProcess } from "../bridge/probe-process.mjs";
 
 it("interrupts a pending tool once across both native Stop paths and blocks a late step", async () => {
   const home = mkdtempSync(join(tmpdir(), "codex-sidebar-smoke-stop-"));

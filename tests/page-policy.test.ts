@@ -100,6 +100,20 @@ describe("page action policy", () => {
     ).toMatchObject({ decision: "refuse" });
   });
 
+  it.each(["ask", "full"] as const)("allows filling a search field but refuses Enter if its form contains an upload in %s mode", (mode) => {
+    const search = target({
+      label: "Search", tag: "textarea", role: "textbox", formAssociated: true, href: undefined,
+      form: {
+        action: "https://example.com/search", method: "GET",
+        fields: [{ name: "Search by image", value: "[sensitive value hidden]", sensitive: true }],
+      },
+    });
+    expect(decidePageAction(call("fill", { value: "YC companies" }), search, mode)).toEqual({ decision: "allow" });
+    expect(decidePageAction(call("keypress", { key: "Enter" }), search, mode)).toMatchObject({
+      decision: "refuse", reason: expect.stringContaining("sensitive fields cannot be submitted"),
+    });
+  });
+
   it("refuses purchases and sensitive keyboard targets", () => {
     expect(decidePageAction(call("click", {}), target({ label: "Buy now" }), "ask")).toMatchObject({ decision: "refuse" });
     expect(decidePageAction(call("click", {}), target({ download: true }), "ask")).toMatchObject({ decision: "refuse" });

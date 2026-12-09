@@ -20,10 +20,12 @@ export function describeReviewSupport(result: unknown): ReviewSupport {
   const capability = parsed.data;
   const versions = { codexVersion: capability.codexVersion, companionVersion: capability.companionVersion };
   if (capability.available) return { ...versions, state: "available", message: "Auto review is available." };
-  if (capability.codexVersion && reviewerConfig.verifiedCodexVersions.includes(capability.codexVersion) &&
-      capability.reason?.startsWith("Auto review is unavailable for Codex CLI ")) {
+  if (capability.codexVersion && capability.reason?.startsWith("Auto review is unavailable for Codex CLI ")) {
+    const verified = reviewerConfig.verifiedCodexVersions.includes(capability.codexVersion);
     return { ...versions, state: "companion-update",
-      message: `Codex CLI ${capability.codexVersion} is supported. The companion currently running on this computer needs an update or a restart. Updating the extension alone does not replace the companion.` };
+      message: verified
+        ? `Codex CLI ${capability.codexVersion} is supported. The companion currently running on this computer needs an update or a restart. Updating the extension alone does not replace the companion.`
+        : `The running companion uses a fixed version list. Update the companion to check Codex CLI ${capability.codexVersion} locally. Updating the extension alone does not replace the companion.` };
   }
   return { ...versions, state: "unsupported", message: capability.reason ?? "The companion could not confirm Auto review support. Check its installation and retry." };
 }

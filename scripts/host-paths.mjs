@@ -104,7 +104,11 @@ export function posixLauncherScript({ nodePath, nodeDir, hostScript, codexPath, 
     `  found=$(command -v codex 2>/dev/null || true)`,
     `  if [ -n "$found" ]; then export CODEX_BIN="$found"; fi`,
     `fi`,
-    `exec ${quote(nodePath)} ${quote(hostScript)}`,
+    `browser_control_node=${quote(nodePath)}`,
+    'if [ ! -x "$browser_control_node" ]; then',
+    '  browser_control_node=$(command -v node) || { echo "[browser-control] requestId=none Node.js was not found on PATH." >&2; exit 127; }',
+    'fi',
+    `exec "$browser_control_node" ${quote(hostScript)}`,
     "",
   ].join("\n");
 }

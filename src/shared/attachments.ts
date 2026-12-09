@@ -17,6 +17,11 @@ export const attachmentSummarySchema = z.object({
 });
 export type AttachmentSummary = z.infer<typeof attachmentSummarySchema>;
 export type AttachmentKind = z.infer<typeof attachmentKindSchema>;
+export const pageAttachmentSummarySchema = z.object({
+  title: z.string().max(500),
+  origin: z.string().max(500),
+});
+export type PageAttachmentSummary = z.infer<typeof pageAttachmentSummarySchema>;
 
 const owner = z.string().uuid();
 const id = z.string().uuid();

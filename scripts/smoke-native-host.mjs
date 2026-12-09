@@ -5,11 +5,11 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { encodeNativeMessage, LengthPrefixedJsonDecoder } from "../bridge/protocol.mjs";
 import { LEGACY_THREAD_ERROR } from "../bridge/restricted-threads.mjs";
-import { stopProbeProcess } from "./probe-process.mjs";
+import { stopProbeProcess } from "../bridge/probe-process.mjs";
 import { APP_SERVER_ARGS, codexInvocation } from "../bridge/codex-launch.mjs";
 import { probeCodexTools, probeCodexImageInput, probeCodexReviewerTools } from "./probe-codex-tools.mjs";
 
-import { probeReviewerConcurrency } from "./reviewer-compatibility.mjs";
+import { probeReviewerConcurrency } from "../bridge/reviewer-compatibility.mjs";
 import { probeChatSettings } from "./probe-chat-settings.mjs";
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -58,21 +58,15 @@ const host = spawn(process.execPath, [join(repositoryRoot, "bridge", "native-hos
 });
 const decoder = new LengthPrefixedJsonDecoder();
 const pending = new Map();
-let stderr = "";
-let lastBridgeEvent = "";
-
-host.stderr.on("data", (chunk) => {
-  stderr += chunk.toString("utf8");
-});
+host.stderr.resume();
 host.stdout.on("data", (chunk) => {
   for (const message of decoder.push(chunk)) {
-    if (message.type === "event" && ["bridge.status", "bridge.error"].includes(message.event)) lastBridgeEvent = JSON.stringify(message.data);
     if (message.type !== "response") continue;
     const request = pending.get(message.id);
     if (!request) continue;
     pending.delete(message.id);
     if (message.ok) request.resolve(message.data);
-    else request.reject(new Error(message.error));
+    else request.reject(message.error === LEGACY_THREAD_ERROR ? LEGACY_THREAD_ERROR : "The companion rejected the request.");
   }
 });
 
@@ -80,15 +74,19 @@ function request(method, params) {
   const id = crypto.randomUUID();
   host.stdin.write(encodeNativeMessage({ type: "request", id, method, params }));
   return new Promise((resolveRequest, rejectRequest) => {
-    const timeout = setTimeout(() => rejectRequest(new Error(`Timed out: ${method}. ${stderr}\n${lastBridgeEvent}`)), 15_000);
+    const requestError = (reason) => new Error(`[requestId=${id}] ${method}: ${reason}`);
+    const timeout = setTimeout(() => {
+      pending.delete(id);
+      rejectRequest(requestError("The companion did not respond in time."));
+    }, 15_000);
     pending.set(id, {
       resolve: (value) => {
         clearTimeout(timeout);
         resolveRequest(value);
       },
-      reject: (error) => {
+      reject: (reason) => {
         clearTimeout(timeout);
-        rejectRequest(error);
+        rejectRequest(requestError(reason));
       },
     });
   });
@@ -144,13 +142,13 @@ try {
     ["chat.send", { threadId: legacyThreadId, text: "hello", clientMessageId: "message-legacy" }],
   ]) {
     const refusal = await request(method, params).then(() => null, (error) => error.message);
-    if (refusal !== LEGACY_THREAD_ERROR) throw new Error(`${method} did not refuse an unrestricted thread: ${refusal}`);
+    if (!refusal?.endsWith(LEGACY_THREAD_ERROR)) throw new Error(`${method} did not refuse an unrestricted thread. ${refusal ?? ""}`);
   }
   const started = await request("chat.start", {});
   const registry = JSON.parse(readFileSync(join(temporaryHome, "restricted-threads.json"), "utf8"));
   if (!registry.threadIds.includes(started.threadId)) throw new Error("chat.start did not record its restricted thread.");
   await request("chat.resume", { threadId: started.threadId }).catch((error) => {
-    if (error.message === LEGACY_THREAD_ERROR) throw new Error("chat.resume refused a restricted thread.");
+    if (error.message.endsWith(LEGACY_THREAD_ERROR)) throw error;
   });
   process.stdout.write("Native bridge smoke test passed (isolated, signed-out account).\n");
   await stopProbeProcess(host);
@@ -163,9 +161,6 @@ try {
   }
   await probeCodexImageInput(codexBinary);
   process.stdout.write("Codex local-image input passed with built-in image and shell tools disabled.\n");
-} catch (error) {
-  process.stderr.write(`${stderr}\n`);
-  throw error;
 } finally {
   await stopProbeProcess(host);
   rmSync(temporaryHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { attachmentSummarySchema } from "./attachments";
+import { attachmentSummarySchema, pageAttachmentSummarySchema } from "./attachments";
 import { skillRecordingOfferSchema } from "./skill-offer";
 
 export const SIDEBAR_STATE_STORAGE_KEY = "codexSidebarState";
@@ -13,6 +13,7 @@ const storedMessageSchema = z.object({
   failed: z.boolean().optional(),
   recordingOffer: skillRecordingOfferSchema.optional(),
   attachments: z.array(attachmentSummarySchema).max(5).optional(),
+  pageAttachment: pageAttachmentSummarySchema.optional(),
 });
 
 const storedConversationSchema = z.object({

@@ -1,5 +1,15 @@
 # Browser Control changelog
 
+## 0.3.14
+
+- Show the title and site of an attached page on the message that shared it, including in reopened chats.
+- Use relevant saved memory when enabled and resume browser tasks from the last verified step after sign-in or another recoverable blocker.
+- Open named site homepages in Full access with fewer approval prompts. Explain page inspection failures and use tab titles and addresses for grouping when possible.
+- Check unfamiliar Codex CLI versions locally for Auto review compatibility before using them. Retain manual approval if the check fails.
+- Recover from a removed Node.js executable on Linux and macOS when Node.js is available on PATH. Include request IDs in companion diagnostics while keeping request data out of logs.
+
+Use the matching companion for the new features. See the [0.3.14 release notes](docs/RELEASE_0.3.14.md).
+
 ## 0.3.13
 
 - Replay eligible taught skills locally with fresh inputs and no model request.

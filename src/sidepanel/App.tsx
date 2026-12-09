@@ -31,7 +31,7 @@ import { MAX_ATTACHED_FILES, readAttachedFile, type AttachedFile } from "./attac
 import { FILE_LIMITS, type AttachmentSummary, type AttachmentOperation } from "../shared/attachments";
 import { checkCanceled, preparePdf, releasePreparedFile } from "./attachments/prepare";
 import { uploadPreparedFiles, type AttachmentTransport } from "./attachments/transfer";
-import { FileCards, SentFiles } from "./attachments/FileCards";
+import { FileCards, SentAttachments } from "./attachments/FileCards";
 import ChatPromptSettings from "./ChatPromptSettings";
 import MemorySettings from "./MemorySettings";
 import { type MemoryWrite } from "../shared/memory";
@@ -616,9 +616,9 @@ export default function App() {
     modelPreferencesRef.current = { selectedModel, visibleModelIds };
   }, [selectedModel, visibleModelIds]);
 
-  const refreshReviewerSupport = useCallback(() => {
+  const refreshReviewerSupport = useCallback((retry = false) => {
     const generation = ++reviewerCheckGeneration.current;
-    return sendRequest({ type: "AUTO_REVIEW_READ" }).then((result) => {
+    return sendRequest({ type: "AUTO_REVIEW_READ", retry }).then((result) => {
       if (generation === reviewerCheckGeneration.current) setReviewerSupport(describeReviewSupport(result));
     }).catch(() => {
       if (generation === reviewerCheckGeneration.current) setReviewerSupport({ state: "unavailable", message: "Unable to check Auto review support. Reconnect the companion or fully restart Chrome or Brave, then check again." });
@@ -629,7 +629,7 @@ export default function App() {
     const checkGeneration = reviewerCheckGeneration;
     if (authState === "ready") void refreshReviewerSupport();
     return () => { checkGeneration.current++; };
-  }, [authState, menuOpen, refreshReviewerSupport]);
+  }, [authState, autoReview.model, menuOpen, refreshReviewerSupport]);
 
   useEffect(() => {
     if (authState !== "ready") return;
@@ -1413,14 +1413,18 @@ export default function App() {
     const controller = new AbortController();
     sendAbortRef.current = controller;
     const messageId = payload.userMessageId;
-    const displayText = payload.displayText;
+    const userMessage: ChatMessage = { id: messageId, role: "user", text: payload.displayText };
+    if (payload.pageContext) {
+      const { title, origin } = payload.pageContext;
+      userMessage.pageAttachment = { title, origin };
+    }
     setMessages((current) => {
       const withoutFailedAssistant = appendUser
         ? current
         : current.filter((item) => !(item.role === "assistant" && item.failed));
       return [
         ...withoutFailedAssistant,
-        ...(appendUser ? [{ id: messageId, role: "user" as const, text: displayText }] : []),
+        ...(appendUser ? [userMessage] : []),
         { id: `${messageId}-assistant`, role: "assistant" as const, text: "", streaming: true },
       ];
     });
@@ -1437,7 +1441,7 @@ export default function App() {
         ));
         setCurrentConversationId(crypto.randomUUID());
         setMessages([
-          { id: messageId, role: "user", text: payload.displayText },
+          userMessage,
           { id: `${messageId}-assistant`, role: "assistant", text: "", streaming: true },
         ]);
         setToolStatuses([]);
@@ -2065,7 +2069,7 @@ export default function App() {
               <p className="menu-hint">
                 {browserPermissionMode === "full"
                   ? fullSiteAccessGranted
-                    ? "All-sites access enabled. Supported actions run without site or approval cards; hard safety blocks still apply."
+                    ? "All-sites access enabled. The agent can open homepages you name without a prompt. New addresses supplied by the agent can still require confirmation."
                     : "Full access needs one Chrome all-sites grant before tasks can run without site prompts."
                   : permissionMode === "auto"
                     ? "Your selected model reviews eligible low-risk confirmations. Risky, unclear, or unavailable reviews come to you. Site grants still need your approval."
@@ -2075,7 +2079,7 @@ export default function App() {
               <AutoReviewSupport support={reviewerSupport} desktopOs={desktopOs} disabled={streaming || recordingActive}
                 onCheck={() => {
                   setReviewerSupport({ state: "checking", message: "Checking the companion for Auto review support…" });
-                  return refreshReviewerSupport();
+                  return refreshReviewerSupport(true);
                 }} onOpen={(url) => sendRequest({ type: "OPEN_EXTERNAL", url })} />
               {browserPermissionMode === "full" && !fullSiteAccessGranted && (
                 <button className="settings-grant-button" disabled={streaming} onClick={() => void requestFullSiteAccess()}>
@@ -2323,7 +2327,9 @@ export default function App() {
                   ) : (
                     <p>{message.text}</p>
                   )}
-                  {message.role === "user" && message.attachments?.length ? <SentFiles files={message.attachments} threadId={threadId} transport={attachmentTransport} /> : null}
+                  {message.role === "user" && (message.pageAttachment || Boolean(message.attachments?.length)) && (
+                    <SentAttachments page={message.pageAttachment} files={message.attachments} threadId={threadId} transport={attachmentTransport} />
+                  )}
 
                   {showRecordingOffer && (
                     <div className="message-actions recording-offer-actions" role="group" aria-label="Skill recording">

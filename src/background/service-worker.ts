@@ -82,6 +82,10 @@ const REVIEW_INTENTS_KEY = "codexSidebarReviewIntents";
 const EXECUTIONS_KEY = "codexSidebarApprovalExecutions";
 const KNOWN_URLS_KEY = "codexSidebarThreadKnownUrls";
 const MAX_KNOWN_URLS_PER_THREAD = 300;
+const HOMEPAGE_HOST_BY_SITE_NAME = new Map([
+  ["google", "google.com"],
+  ["youtube", "youtube.com"],
+]);
 const TASK_TOMBSTONE_TTL_MS = 10 * 60 * 1_000;
 const accountResponseSchema = z.object({ account: accountSchema, requiresOpenaiAuth: z.boolean() });
 const loginResponseSchema = z.object({
@@ -386,6 +390,18 @@ function urlsInText(text: string): string[] {
   return (text.match(/https?:\/\/[^\s<>"'`]+/gi) ?? []).map((url) => url.replace(/[.,;:!?)\]}]+$/, ""));
 }
 
+function isHomepageNamedInInstruction(url: URL, instruction?: string): boolean {
+  // A hostname supplied by the user authorizes its HTTPS homepage in Full
+  // access. A generated path, query, or subdomain can transmit page data.
+  if (!instruction || !url.hostname.includes(".") || url.href !== `https://${url.hostname}/`) return false;
+  const hostname = url.hostname.replace(/^www\./, "");
+  const words = instruction.match(/[^\s<>"'`()[\]{}]+/g) ?? [];
+  return words.some((word) => {
+    const site = word.toLowerCase().replace(/[.,;:!?]+$/, "").replace(/^www\./, "");
+    return (HOMEPAGE_HOST_BY_SITE_NAME.get(site) ?? site) === hostname;
+  });
+}
+
 function inspectedUrls(result: unknown): unknown[] {
   if (!result || typeof result !== "object") return [];
   const { url, elements } = result as { url?: unknown; elements?: unknown };
@@ -395,9 +411,8 @@ function inspectedUrls(result: unknown): unknown[] {
   return [url, ...hrefs];
 }
 
-// Model-built addresses can carry page or tab data to another site, so
-// tabs.open runs unprompted only for exact URLs that reached the thread from
-// the user, an open tab, or an inspected page.
+// Keep exact destinations that came from a user message, an inspected page,
+// or a successful tab open. Generated addresses otherwise need confirmation.
 async function rememberThreadUrls(threadId: string, values: unknown[]): Promise<void> {
   const urls = values.map(normalizedHttpUrl).filter((url): url is string => url !== null);
   if (urls.length === 0) return;
@@ -745,16 +760,17 @@ async function handleTabCall(call: DynamicToolCall, announce: boolean): Promise<
     };
   }
   if (call.tool === "open") {
-    const url = new URL(parseToolArguments(call).url as string).href;
-    if (!(await isKnownThreadUrl(call.threadId, url))) {
-      await storeActivity(call, "awaiting confirmation", { target: { url } });
+    const url = new URL(parseToolArguments(call).url as string);
+    const namedHomepage = permissionMode === "full" && isHomepageNamedInInstruction(url, task.userInstruction);
+    if (!namedHomepage && !(await isKnownThreadUrl(call.threadId, url.href))) {
+      await storeActivity(call, "awaiting confirmation", { target: { url: url.href } });
       const prompt = {
         callId: call.callId,
         namespace: call.namespace,
         tool: call.tool,
         title: "Open this page?",
-        description: "This address did not come from your message, an open tab, or a link on an inspected page. Opening it sends everything in the address to that site.",
-        target: { label: new URL(url).host, url },
+        description: "The agent supplied a new address. Check the destination and any data included in the URL before opening it.",
+        target: { label: url.host, url: url.href },
         approveLabel: "Open page",
         rejectLabel: "Cancel",
         danger: false,
@@ -1584,7 +1600,11 @@ async function routeRequest(input: unknown, documentId?: string): Promise<unknow
       pendingPermissions.clear();
       pendingPrompts.clear();
       return requestNative(request.type === "AUTH_LOGOUT" ? "auth.logout" : "data.deleteAll");
-    case "AUTO_REVIEW_READ": return reviewCapabilitiesSchema.parse(await requestNative("approval.capabilities"));
+    case "AUTO_REVIEW_READ": {
+      const settings = await chrome.storage.local.get(AUTO_REVIEW_SETTINGS_KEY);
+      const { model } = readAutoReviewSettings(settings[AUTO_REVIEW_SETTINGS_KEY]);
+      return reviewCapabilitiesSchema.parse(await requestNative("approval.capabilities", { model, retry: request.retry === true }));
+    }
     case "MEMORY_READ": {
       const capability = await requestNative("memory.capabilities").catch((cause: unknown) => { throw new Error("Memory requires the updated companion. Reinstall it, reload Browser Control, and retry.", { cause }); }) as { version?: number; automaticChanges?: number };
       if (capability?.version !== 1 || capability.automaticChanges !== 2) throw new Error("Update the companion to use memory.");

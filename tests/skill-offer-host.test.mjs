@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { encodeNativeMessage, LengthPrefixedJsonDecoder } from "../bridge/protocol.mjs";
-import { stopProbeProcess } from "../scripts/probe-process.mjs";
+import { stopProbeProcess } from "../bridge/probe-process.mjs";
 
 it("accepts one model-owned offer per active turn without starting recording, and rejects malformed, foreign and late calls", async () => {
   const home = mkdtempSync(join(tmpdir(), "codex-sidebar-smoke-offer-"));

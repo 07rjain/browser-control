@@ -14,9 +14,14 @@ describe("companion compatibility diagnosis", () => {
   });
 
   it("keeps an unverified CLI unavailable and retains its actual reason", () => {
-    const reason = "Auto review is unavailable for Codex CLI 0.170.0. Use Ask every time.";
+    const reason = "Auto review could not verify Codex CLI 0.170.0 in its local compatibility check.";
     const result = describeReviewSupport({ ...legacy, codexVersion: "0.170.0", reason });
     expect(result).toMatchObject({ state: "unsupported", message: reason });
+  });
+
+  it("offers a companion update when an older version list rejects an unknown CLI", () => {
+    expect(describeReviewSupport({ ...legacy, codexVersion: "0.172.0", reason: legacy.reason.replace("0.169.0", "0.172.0") }))
+      .toMatchObject({ state: "companion-update", message: expect.stringContaining("check Codex CLI 0.172.0 locally") });
   });
 
   it("does not misdiagnose a different host failure as a version problem", () => {

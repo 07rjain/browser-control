@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { currentControlOrigin, executePageTool } from "../src/background/page-executor-host";
+import { currentControlOrigin, executePageTool, PageControlPermissionRequiredError } from "../src/background/page-executor-host";
 import { pageToolCallSchema } from "../src/shared/page-tools";
 
 describe("task working-tab isolation", () => {
@@ -35,6 +35,36 @@ describe("task working-tab isolation", () => {
 
     await expect(currentControlOrigin(12)).resolves.toMatchObject({ tabId: 12, origin: "https://example.com" });
     expect(reload).toHaveBeenCalledWith(12);
+  });
+
+  it("waits for a pending navigation before resolving the working tab's origin", async () => {
+    const get = vi.fn()
+      .mockResolvedValueOnce({ id: 12, url: "https://old.example/", pendingUrl: "https://new.example/" })
+      .mockResolvedValueOnce({ id: 12, url: "https://new.example/" });
+    vi.stubGlobal("chrome", { tabs: { get } });
+    await expect(currentControlOrigin(12)).resolves.toMatchObject({ tabId: 12, origin: "https://new.example" });
+  });
+
+  it.each([
+    { stage: "revoked permission", pendingUrl: undefined, granted: false, expected: PageControlPermissionRequiredError },
+    { stage: "another origin", pendingUrl: "https://other.example/", granted: true, expected: /changed origin while inspecting https:\/\/example\.com/ },
+    { stage: "Chrome restriction", pendingUrl: undefined, granted: true, expected: /Chrome refused page access on https:\/\/example\.com.*grouping remain available/ },
+  ])("identifies $stage after Chrome rejects injection", async ({ pendingUrl, granted, expected }) => {
+    const get = vi.fn().mockResolvedValueOnce({ id: 12, url: "https://example.com/thread" })
+      .mockResolvedValueOnce({ id: 12, url: "https://example.com/thread", pendingUrl });
+    const contains = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(granted);
+    const sendMessage = vi.fn(async () => { throw new Error("Could not establish connection. Receiving end does not exist."); });
+    const denied = new Error("Cannot access contents of url \"https://example.com/thread?private=1\". Extension manifest must request permission to access this host.");
+    const executeScript = vi.fn().mockRejectedValue(denied);
+    vi.stubGlobal("chrome", { tabs: { get, sendMessage }, permissions: { contains }, scripting: { executeScript } });
+    const call = pageToolCallSchema.parse({
+      requestId: 1, threadId: "thread-1", turnId: "turn-1", callId: "call-inspect",
+      namespace: "page", tool: "inspect", arguments: {},
+    });
+    const error = await executePageTool(call, 12).catch((cause: unknown) => cause);
+    expect(() => { throw error; }).toThrow(expected);
+    expect(String(error)).not.toContain("private=1");
+    expect(executeScript).toHaveBeenCalledTimes(1);
   });
 
   it("rejects an element reference from a different tab", async () => {

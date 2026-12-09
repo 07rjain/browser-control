@@ -23,11 +23,11 @@ import {
 } from "./host-paths.mjs";
 import { codexInvocation } from "../bridge/codex-launch.mjs";
 
-const companionVersion = "0.3.13";
+const companionVersion = "0.3.14";
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const layout = companionLayout(process.platform, homedir(), process.env, companionVersion);
 const installedHostScript = join(layout.runtimeDir, "native-host.mjs");
-const bridgeFiles = ["native-host.mjs", "protocol.mjs", "skills.mjs", "skill-mcp-channel.mjs", "skill-mcp.mjs", "codex-launch.mjs", "login-proxy.mjs", "restricted-threads.mjs", "uploads.mjs", "chat-input.mjs", "turn-interrupts.mjs", "approval-reviewer.mjs", "reviewer-config.json", "version.json", "chat-settings.mjs", "chat-config.json", "memory.mjs", "memory-config.json"];
+const bridgeFiles = ["native-host.mjs", "protocol.mjs", "skills.mjs", "skill-mcp-channel.mjs", "skill-mcp.mjs", "codex-launch.mjs", "login-proxy.mjs", "restricted-threads.mjs", "uploads.mjs", "chat-input.mjs", "turn-interrupts.mjs", "approval-reviewer.mjs", "reviewer-compatibility.mjs", "probe-process.mjs", "probe-responses.mjs", "reviewer-config.json", "version.json", "chat-settings.mjs", "chat-config.json", "memory.mjs", "memory-config.json"];
 
 let codexBinary = "";
 try {
@@ -42,9 +42,8 @@ try {
       statSync,
     });
   }
-} catch (error) {
-  const message = error instanceof Error ? error.message : "Codex CLI was not found.";
-  process.stderr.write(`${message}\nThe companion is still being registered. Install Codex whenever you like, then choose Retry connection in the side panel.\n`);
+} catch {
+  process.stderr.write("[browser-control] requestId=none A Codex CLI executable could not be resolved. The companion is still being registered. Install Codex, then choose Retry connection in the side panel.\n");
 }
 
 mkdirSync(layout.runtimeDir, { recursive: true, mode: 0o700 });
@@ -118,7 +117,7 @@ function warnAboutSandboxedChrome() {
   try {
     const chrome = execFileSync("which", ["google-chrome"], { encoding: "utf8" }).trim();
     if (chrome.includes("/snap/") || chrome.includes("/flatpak/")) {
-      process.stderr.write("Snap or Flatpak Chrome may be unable to start this companion. Use a Chrome build that can launch programs outside its sandbox.\n");
+      process.stderr.write("[browser-control] requestId=none Snap or Flatpak Chrome may be unable to start this companion. Use a Chrome build that can launch programs outside its sandbox.\n");
     }
   } catch {
     // Chrome is not on PATH; the manifest is still installed for the normal config directory.

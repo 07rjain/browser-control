@@ -102,16 +102,17 @@ try {
   await waitFor("[...document.querySelectorAll('button')].some(button => button.textContent === 'Retry connection')", "Missing Retry connection.");
   console.log("PASS: actual native-host disconnect retains installation guidance and Retry.");
 
-  // Only the account transport is synthetic from here on. Page capture,
+  // Only the native companion transport is synthetic from here on. Page capture,
   // permissions, extension messages, and the packaged UI remain real.
   await worker.evaluate(() => {
     let memory = { version: 1, identity: "11111111-1111-4111-8111-111111111111", revision: 1, enabled: true, records: [{ id: "22222222-2222-4222-8222-222222222222", kind: "fact", text: "My test name is Rishabh", pinned: false, createdAt: 1, updatedAt: 1, expiresAt: null, source: { type: "manual" } }] };
-    let reviewSupport = { version: 2, available: false, configurableModel: true, editableSystemPrompt: true, codexVersion: "0.169.0",
-      reason: "Auto review is unavailable for Codex CLI 0.169.0. Verified versions: 0.162.1, 0.164.0, 0.165.0. Use Ask every time until this version passes the isolated reviewer checks." };
+    let reviewSupport = { version: 2, available: false, configurableModel: true, editableSystemPrompt: true, codexVersion: "0.172.0",
+      reason: "Auto review is unavailable for Codex CLI 0.172.0. Verified versions: 0.162.1, 0.164.0, 0.165.0. Use Ask every time until this version passes the isolated reviewer checks." };
     globalThis.changeFixtureReviewSupport = (support) => { reviewSupport = support; };
     let accountError = null;
     let signedIn = true;
     const authUrl = "https://auth.openai.com/authorize?fixture=browser-control-recovery";
+    const threadId = "fixture-page-attachment-thread";
     globalThis.fixtureAuthRequests = [];
     const createTab = chrome.tabs.create.bind(chrome.tabs);
     chrome.tabs.create = (options) => {
@@ -166,8 +167,17 @@ try {
             "memory.read": memory,
             "memory.write": memory,
             "approval.capabilities": reviewSupport,
+            "chat.start": { threadId, model: "fixture" },
+            "chat.resume": { threadId, model: "fixture" },
           };
-          if (method === "chat.send") throw new Error("This browser check must never send a chat.");
+          if (method === "chat.send") {
+            const turnId = crypto.randomUUID();
+            replies[method] = { turnId };
+            globalThis.finishFixtureChat = () => listeners.forEach(listener => {
+              listener({ type: "event", event: "chat.messageCompleted", data: { threadId, turnId, item: { text: "Fixture response." } } });
+              listener({ type: "event", event: "chat.turnCompleted", data: { threadId, turn: { id: turnId, status: "completed" } } });
+            });
+          }
           queueMicrotask(() => listeners.forEach((listener) => listener({ type: "response", id, ok: method in replies, data: replies[method], error: `No fixture for ${method}` })));
         },
       };
@@ -203,7 +213,7 @@ try {
   await click('[role="tab"][id$="-models-tab"]');
   assert.equal(await evaluate("document.querySelector('[role=tabpanel]:not([hidden]) input, [role=tabpanel]:not([hidden]) select').type"), "checkbox", "Model visibility toggles must come first");
   await click('[role="tab"][id$="-agent-tab"]');
-  await waitFor("document.querySelector('.companion-support')?.textContent.includes('Codex CLI 0.169.0 is supported')", "The legacy companion's known-version refusal was not diagnosed.");
+  await waitFor("document.querySelector('.companion-support')?.textContent.includes('check Codex CLI 0.172.0 locally')", "The legacy companion's fixed-list refusal was not diagnosed.");
   assert.equal(await evaluate("document.querySelector('option[value=auto]').disabled"), true);
   const repairScreenshotIndex = process.argv.indexOf("--screenshots-dir");
   if (repairScreenshotIndex >= 0) {
@@ -215,11 +225,11 @@ try {
   assert.equal(await evaluate("document.querySelector('option[value=auto]').parentElement.value"), "full");
   assert.equal(await evaluate("document.querySelector('.companion-support').textContent.includes('supports Linux, macOS, and Windows')"), true);
   await worker.evaluate(() => globalThis.changeFixtureReviewSupport({ version: 2, available: true, configurableModel: true, editableSystemPrompt: true,
-    codexVersion: "0.169.0", companionVersion: "0.3.11", verifiedCodexVersions: ["0.169.0"] }));
+    codexVersion: "0.172.0", companionVersion: "0.3.13", verifiedCodexVersions: ["0.169.0"] }));
   await evaluate("[...document.querySelectorAll('.companion-support button')].find(button => button.textContent === 'Check support again').click()");
   await waitFor("document.querySelector('option[value=auto]')?.disabled === false", "Support did not refresh after the companion became compatible.");
   assert.equal(await evaluate("document.querySelector('option[value=auto]').parentElement.value"), "full", "A recheck must not change permission mode.");
-  console.log("PASS: legacy 0.169.0 companion refusal shows cross-platform repair; recheck enables Auto review without changing permission.");
+  console.log("PASS: legacy 0.172.0 companion refusal shows cross-platform repair; recheck enables Auto review without changing permission.");
   await click('[role="tab"][id$="-memory-tab"]');
   await waitFor("document.querySelector('.memory-list textarea')?.value === 'My test name is Rishabh'", "Saved memory did not load automatically.");
   assert.equal(await evaluate("[...document.querySelectorAll('.memory-settings button')].some(button => /Refresh memory|Start a chat without memory|^Edit$/.test(button.textContent))"), false);
@@ -249,7 +259,7 @@ try {
 
   // Authentication recovery through the real sidebar and worker with only the
   // native account boundary simulated. The user's companion is never touched.
-  const captureRecoveryScreenshot = async (name) => {
+  const captureSidebarScreenshot = async (name) => {
     if (screenshotIndex < 0) return;
     const { cssContentSize } = await send("Page.getLayoutMetrics");
     const screenshot = await send("Page.captureScreenshot", {
@@ -269,22 +279,54 @@ try {
   assert.deepEqual(await worker.evaluate(() => globalThis.fixtureAuthRequests), [], "Recovery must require a click.");
   assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true, "Recovery overflows the narrow sidebar.");
   assert.equal(await evaluate("document.querySelector('.welcome-action').getBoundingClientRect().height >= 44"), true, "Recovery needs a comfortable touch target.");
-  await captureRecoveryScreenshot("sign-in-recovery.png");
+  await captureSidebarScreenshot("sign-in-recovery.png");
   await evaluate("[...document.querySelectorAll('button')].find(button => button.textContent === 'Sign in again').click()");
   await waitFor("document.body.innerText.includes('Finish signing in with ChatGPT')", "Recovery did not start a fresh login.");
   assert.deepEqual(await worker.evaluate(() => globalThis.fixtureAuthRequests), ["auth.logout", "auth.login", "open-login-page"]);
   console.log("PASS: explicit recovery request order: auth.logout → auth.login → open-login-page.");
-  await captureRecoveryScreenshot("sign-in-pending.png");
+  await captureSidebarScreenshot("sign-in-pending.png");
   await worker.evaluate(() => globalThis.finishFixtureLogin());
   await waitFor("document.querySelector('[aria-label=\"Message Browser Control\"]')?.value === 'Keep my unsent draft'", "Login did not restore the unsent draft.");
   assert.deepEqual(await worker.evaluate(() => chrome.storage.local.get(null)), beforeRecovery, "Sign-in recovery changed local saved data.");
-  await captureRecoveryScreenshot("draft-restored.png");
+  await captureSidebarScreenshot("draft-restored.png");
   await click('[aria-label="Open settings"]');
   await click('[role="tab"][id$="-memory-tab"]');
   await waitFor("document.querySelector('.memory-list textarea')?.value === 'My test name is Morgan'", "Sign-in recovery lost saved memory.");
-  await captureRecoveryScreenshot("memory-retained.png");
+  await captureSidebarScreenshot("memory-retained.png");
   await click('[aria-label="Close settings"]');
   console.log("PASS: revoked-session recovery explicitly logs out then starts login; logout notification does not race login; draft, local data, and memory survive. Synthetic account; no chat replay or real login.");
+
+  await fixture.goto(`${origin}/sent-attachment-fixture`);
+  await click('[aria-label="Attach the current page"]');
+  await waitFor("document.querySelector('.attachment-card strong')?.textContent === 'Attachment fixture'", "The composer did not attach the fixture.");
+  await evaluate(`(() => {
+    const field = document.querySelector('[aria-label="Message Browser Control"]');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, 'Summarize this attached page');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await click('[aria-label="Send message"]:enabled');
+  const sentCard = `[...document.querySelectorAll('.message-user')].find(row => row.querySelector('p')?.textContent === 'Summarize this attached page')?.querySelector('[aria-label="Attached page"]')`;
+  await waitFor(`(${sentCard})?.textContent.includes('Attachment fixture')`, "The page disappeared after sending.");
+  assert.equal(await evaluate(`(${sentCard}).textContent.includes(${JSON.stringify(origin)})`), true);
+  assert.equal(await evaluate("Boolean(document.querySelector('.attachment-card'))"), false);
+  const getSnapshot = `(async () => {
+    const {codexSidebarState} = await chrome.storage.local.get("codexSidebarState");
+    return codexSidebarState;
+  })()`;
+  await waitFor(`(async () => {
+    const snapshot = await ${getSnapshot};
+    return snapshot?.threadId === "fixture-page-attachment-thread"
+      && snapshot.messages.some(message => message.pageAttachment);
+  })()`, "The sent page was not saved to the conversation.");
+  const snapshot = await evaluate(getSnapshot);
+  assert.deepEqual(snapshot?.messages.find(message => message.text === "Summarize this attached page")?.pageAttachment, { title: "Attachment fixture", origin });
+  assert.doesNotMatch(JSON.stringify(snapshot), /Public body text|sent-attachment-fixture/);
+  await worker.evaluate(() => globalThis.finishFixtureChat());
+  await waitFor("document.querySelector('.message-assistant')?.textContent.includes('Fixture response.')", "The fixture chat did not complete.");
+  await captureSidebarScreenshot("sent-page-attachment.png");
+  await send("Page.reload");
+  await waitFor(`(${sentCard})?.textContent.includes('Attachment fixture')`, "The sent attachment was lost when the sidebar reloaded.");
+  console.log("PASS: a sent page stays with its message after sidebar reload. Only the title and site are stored. Synthetic companion; no live chat.");
   assert.deepEqual(consoleErrors, []);
   console.log(`PASS: protected-page failure stays visible; no sidebar console errors. ${process.platform}, Chromium ${context.browser().version()}.`);
 } finally {

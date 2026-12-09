@@ -7,7 +7,7 @@ const companionVersion = JSON.parse(readFileSync(new URL("./version.json", impor
 export const REVIEW_MODEL = reviewerConfig.defaultModel;
 const DEFAULT_REVIEW_SYSTEM_PROMPT = reviewerConfig.systemPrompt;
 const MAX_REVIEW_SYSTEM_PROMPT = reviewerConfig.maxSystemPromptChars;
-const validModel = (model) => typeof model === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,119}$/.test(model);
+export const validReviewerModel = (model) => typeof model === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,119}$/.test(model);
 const reasons = ["requested_benign_search", "requested_preference", "requested_draft", "requested_private_record", "requires_human", "unclear_intent", "missing_context", "unsafe", "unavailable", "timeout", "canceled", "invalid_result", "busy", "budget", "recovered"];
 export const REVIEW_OUTPUT_SCHEMA = { type: "object", properties: {
   decision: { type: "string", enum: ["approve", "ask_user"] }, risk: { type: "string", enum: ["low", "medium", "high", "critical", "unknown"] },
@@ -15,12 +15,16 @@ export const REVIEW_OUTPUT_SCHEMA = { type: "object", properties: {
   reasonCode: { type: "string", enum: reasons }, reason: { type: "string", minLength: 1, maxLength: 240 },
 }, required: ["decision", "risk", "matchesUserRequest", "missingContext", "reasonCode", "reason"], additionalProperties: false };
 
+export function codexVersionFromUserAgent(userAgent) {
+  return typeof userAgent === "string" ? userAgent.match(/\/(\d+\.\d+\.\d+)(?=\s|$|\()/)?.[1] ?? "unknown" : "unknown";
+}
+
 export function reviewerCapabilities(userAgent) {
-  const codexVersion = typeof userAgent === "string" ? userAgent.match(/\/(\d+\.\d+\.\d+)(?=\s|$|\()/)?.[1] ?? "unknown" : "unknown";
+  const codexVersion = codexVersionFromUserAgent(userAgent);
   const available = reviewerConfig.verifiedCodexVersions.includes(codexVersion);
   return { version: 2, available, configurableModel: true, editableSystemPrompt: true, codexVersion,
     companionVersion, verifiedCodexVersions: reviewerConfig.verifiedCodexVersions,
-    ...(available ? {} : { reason: `Auto review is unavailable for Codex CLI ${codexVersion}. Verified versions: ${reviewerConfig.verifiedCodexVersions.join(", ")}. Use Ask every time until this version passes the isolated reviewer checks.` }) };
+    ...(codexVersion === "unknown" ? { reason: "Auto review could not identify a stable Codex CLI version. Browser actions that need approval will still ask you." } : {}) };
 }
 
 export function fallback(reasonCode, reason) { return { decision: "ask_user", risk: "unknown", matchesUserRequest: false, missingContext: true, reasonCode, reason }; }
@@ -77,7 +81,7 @@ export function createApprovalReviewer({ request, workspace, timeoutMs = 10_000 
     return promise;
   }
   async function review(params) {
-    if (!/^[a-f0-9-]{36}$/i.test(params.reviewId ?? "") || !validModel(params.model) || !params.evidence || params.evidence.policyVersion !== 1 || typeof params.parentThreadId !== "string" || typeof params.parentTurnId !== "string" || JSON.stringify(params.evidence).length > 8000) throw new Error("Invalid bounded review request.");
+    if (!/^[a-f0-9-]{36}$/i.test(params.reviewId ?? "") || !validReviewerModel(params.model) || !params.evidence || params.evidence.policyVersion !== 1 || typeof params.parentThreadId !== "string" || typeof params.parentTurnId !== "string" || JSON.stringify(params.evidence).length > 8000) throw new Error("Invalid bounded review request.");
     const systemPrompt = params.systemPrompt ?? DEFAULT_REVIEW_SYSTEM_PROMPT;
     if (typeof systemPrompt !== "string" || !systemPrompt.trim() || systemPrompt.length > MAX_REVIEW_SYSTEM_PROMPT || systemPrompt.includes("\0")) throw new Error("Invalid reviewer system prompt.");
     return submit({

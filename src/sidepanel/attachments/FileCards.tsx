@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { AttachmentSummary } from "../../shared/attachments";
+import type { AttachmentSummary, PageAttachmentSummary } from "../../shared/attachments";
 import type { PreparedFile } from "./prepare";
 import { readBlob, type AttachmentTransport } from "./transfer";
 
@@ -19,7 +19,12 @@ export function FileCards({ files, disabled, onRemove, onRange }: { files: Prepa
   </ul>;
 }
 
-export function SentFiles({ files, threadId, transport }: { files: AttachmentSummary[]; threadId: string | null; transport: AttachmentTransport }) {
+export function SentAttachments({ page, files = [], threadId, transport }: {
+  page?: PageAttachmentSummary;
+  files?: AttachmentSummary[];
+  threadId: string | null;
+  transport: AttachmentTransport;
+}) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState<string | null>(null);
   const [openedAt] = useState(() => Date.now());
@@ -37,7 +42,13 @@ export function SentFiles({ files, threadId, transport }: { files: AttachmentSum
     } catch (error) { tab?.close(); setError(error instanceof Error ? error.message : "Reattach this file to preview it."); }
     finally { setLoading(null); }
   };
-  return <div className="sent-files">{files.map((file) => <div className="sent-file" key={file.id}>
+  return <div className="sent-files">
+    {page && <div className="sent-file" role="group" aria-label="Attached page">
+      <small>Attached page</small>
+      <strong>{page.title || "Untitled page"}</strong>
+      <small>{page.origin}</small>
+    </div>}
+    {files.map((file) => <div className="sent-file" key={file.id}>
     <strong>{file.name}</strong><small>{file.kind}{file.pages.length ? ` · pages ${file.pages.join(", ")}` : ""}{file.truncated ? " · text truncated" : ""}</small>
     {file.expiresAt && file.expiresAt < openedAt ? <small>Local copy expired · reattach to reuse</small> : file.pages.length > 0 && <button type="button" disabled={loading !== null || !threadId} onClick={() => void preview(file)}>{loading === file.id ? "Loading…" : "Preview first shared page"}</button>}
   </div>)}{error && <small role="alert">{error}</small>}</div>;

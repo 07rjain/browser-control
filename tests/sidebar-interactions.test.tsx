@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_REVIEW_SYSTEM_PROMPT } from "../src/shared/auto-review";
 import { DEFAULT_CHAT_SYSTEM_PROMPT } from "../src/shared/chat-settings";
+import { conversationSnapshotSchema } from "../src/shared/conversation-state";
 import App from "../src/sidepanel/App";
 import type { SidebarEvent } from "../src/shared/protocol";
 
@@ -47,7 +48,13 @@ beforeEach(() => {
           case "ACCOUNT_READ": data = await readAccount(); break;
           case "AUTH_LOGOUT": data = await logOut(); break;
           case "AUTH_LOGIN": data = await logIn(); break;
-          case "AUTO_REVIEW_READ": data = { version: 2, available: reviewerAvailable, configurableModel: true, editableSystemPrompt: true, codexVersion: reviewerCodexVersion, ...(reviewerAvailable ? {} : { reason: `Auto review is unavailable for Codex CLI ${reviewerCodexVersion}. Use Ask every time.` }) }; break;
+          case "AUTO_REVIEW_READ": {
+            const reason = reviewerCodexVersion === "0.169.0"
+              ? "Auto review is unavailable for Codex CLI 0.169.0. Use Ask every time."
+              : `Auto review could not verify Codex CLI ${reviewerCodexVersion} in its local compatibility check.`;
+            data = { version: 2, available: reviewerAvailable, configurableModel: true, editableSystemPrompt: true, codexVersion: reviewerCodexVersion, ...(reviewerAvailable ? {} : { reason }) };
+            break;
+          }
           case "CHAT_SETTINGS_READ": data = { version: 1, systemPrompt: chatPrompt }; break;
           case "CHAT_SETTINGS_WRITE": {
             if (chatSettingsError) return { ok: false, error: chatSettingsError };
@@ -475,7 +482,7 @@ describe("sidebar interactions", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Agent" }));
     const option = screen.getByRole("option", { name: "Auto review" }) as HTMLOptionElement;
     expect(option.disabled).toBe(true);
-    expect(await screen.findByText(/Auto review is unavailable for Codex CLI 0\.166\.0/)).toBeTruthy();
+    expect(await screen.findByText(/Auto review could not verify Codex CLI 0\.166\.0/)).toBeTruthy();
   });
 
   it("diagnoses the old companion's 0.169.0 refusal and rechecks without changing permission", async () => {
@@ -491,6 +498,7 @@ describe("sidebar interactions", () => {
     reviewerAvailable = true;
     fireEvent.click(screen.getByRole("button", { name: "Check support again" }));
     await vi.waitFor(() => expect(option.disabled).toBe(false));
+    expect(requests).toContainEqual(expect.objectContaining({ type: "AUTO_REVIEW_READ", retry: true }));
     expect((screen.getByRole("combobox", { name: "Agent permission" }) as HTMLSelectElement).value).toBe("full");
     expect(chrome.permissions.remove).not.toHaveBeenCalled();
     expect(chrome.permissions.request).not.toHaveBeenCalled();
@@ -523,6 +531,37 @@ describe("sidebar interactions", () => {
     capture = async () => page;
     fireEvent.click(screen.getByRole("button", { name: "Attach the current page" }));
     await screen.findByRole("button", { name: "Detach the current page" });
+  });
+
+  it("shows a sent page on its message and restores only its display metadata", async () => {
+    capture = async () => ({ ...page, url: "https://example.com/private-path", selectedText: "Selected test text" });
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "Attach the current page" }));
+    await screen.findByRole("button", { name: "Detach the current page" });
+    fireEvent.change(screen.getByRole("textbox", { name: "Message Browser Control" }), { target: { value: "Summarize this page" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send message" })));
+    const sentMessage = screen.getByText("Summarize this page").closest("article")!;
+    const attachedPage = within(sentMessage).getByRole("group", { name: "Attached page" });
+    expect(within(attachedPage).getByText(page.title)).toBeTruthy();
+    expect(within(attachedPage).getByText(page.origin)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Remove page attachment" })).toBeNull();
+    expect(requests.find((request) => request.type === "CHAT_SEND")?.pageContext).toMatchObject({
+      readableText: page.readableText, selectedText: "Selected test text",
+    });
+
+    await vi.waitFor(() => {
+      expect(requests.findLast((request) => request.type === "CONVERSATION_SAVE")?.snapshot).toMatchObject({
+        threadId: "thread-teach",
+        messages: [expect.objectContaining({ pageAttachment: { title: page.title, origin: page.origin } }), expect.anything()],
+      });
+    });
+    const saved = conversationSnapshotSchema.parse(requests.findLast((request) => request.type === "CONVERSATION_SAVE")?.snapshot);
+    expect(JSON.stringify(saved)).not.toMatch(/Selected test text|Public test page|private-path/);
+    stored.codexSidebarState = saved;
+    cleanup();
+    await ready();
+    const restored = screen.getByText("Summarize this page").closest("article")!;
+    expect(within(restored).getByRole("group", { name: "Attached page" })).toBeTruthy();
   });
 
   it("persists visible models and shows only enabled choices, keeping one selectable", async () => {

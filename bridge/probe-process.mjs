@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { APP_SERVER_ARGS, codexInvocation } from "../bridge/codex-launch.mjs";
+import { APP_SERVER_ARGS, codexInvocation } from "./codex-launch.mjs";
 
 export function spawnProbeCodex(codexBinary, home, args = APP_SERVER_ARGS) {
   const invocation = codexInvocation({ env: { ...process.env, CODEX_BIN: codexBinary } });

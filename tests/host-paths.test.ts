@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   chromeLikePath,
@@ -9,6 +13,24 @@ import {
 } from "../scripts/host-paths.mjs";
 
 describe("companion layout", () => {
+  it.skipIf(process.platform === "win32")("finds Node on PATH if the installed POSIX launcher points to a removed runtime", () => {
+    const directory = mkdtempSync(join(tmpdir(), "browser-control-launcher-"));
+    try {
+      const hostScript = join(directory, "fixture host.mjs");
+      writeFileSync(hostScript, 'process.stdout.write("host started");');
+      const script = posixLauncherScript({
+        nodePath: join(directory, "removed-node"),
+        nodeDir: dirname(process.execPath),
+        hostScript,
+        codexPath: "",
+        sidebarHome: directory,
+      });
+      expect(execFileSync("/bin/sh", { input: script, encoding: "utf8" })).toBe("host started");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("keeps the macOS Chrome and Brave host locations", () => {
     const layout = companionLayout("darwin", "/Users/ada", {}, "0.3.4");
     expect(layout.applicationRoot).toBe("/Users/ada/Library/Application Support/Browser Control");

@@ -281,12 +281,13 @@ async function activeTarget(tabId?: number): Promise<PageTarget> {
     await chrome.tabs.reload(resolvedTabId);
     tab = await chrome.tabs.get(resolvedTabId);
   }
+  const waitingForNavigation = (): boolean => !tab.url || Boolean(tab.pendingUrl && tab.pendingUrl !== tab.url);
   const started = Date.now();
-  while (!tab.url && Date.now() - started < 2_000) {
+  while (waitingForNavigation() && Date.now() - started < 2_000) {
     await new Promise((resolve) => setTimeout(resolve, 100));
     tab = await chrome.tabs.get(resolvedTabId);
   }
-  if (!tab.url) throw new Error("The task's working tab is still loading. Try again shortly.");
+  if (!tab.url || waitingForNavigation()) throw new Error("The task's working tab is still loading. Try again shortly.");
   const url = new URL(tab.url);
   const originPattern = originPatternForUrl(url.href);
   return { tabId: resolvedTabId, origin: url.origin, originPattern, title: tab.title ?? "Untitled tab", url: url.href };
@@ -309,15 +310,32 @@ async function sendExecutor<T>(tabId: number, command: Record<string, unknown>):
 }
 
 async function ensureExecutor(target: PageTarget): Promise<void> {
-  try {
-    const ping = await sendExecutor<{ origin: string }>(target.tabId, { action: "PING" });
-    if (ping.origin !== target.origin) throw new Error("The page origin changed.");
+  const ping = await sendExecutor<{ origin: string }>(target.tabId, { action: "PING" }).catch(() => undefined);
+  if (ping) {
+    if (ping.origin !== target.origin) throw new Error("The page origin changed. Inspect the working tab again.");
     return;
-  } catch {
-    await chrome.scripting.executeScript({ target: { tabId: target.tabId }, files: ["page-executor.js"] });
-    const ping = await sendExecutor<{ origin: string }>(target.tabId, { action: "PING" });
-    if (ping.origin !== target.origin) throw new Error("The page origin changed while browser control was starting.");
   }
+  try {
+    await chrome.scripting.executeScript({ target: { tabId: target.tabId }, files: ["page-executor.js"] });
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    if (/is showing error page/i.test(error.message)) {
+      throw new Error(`Chrome is showing an error page for ${target.origin}. Browser Control can still list and group the tab.`, { cause: error });
+    }
+    if (!/^Cannot access contents of (?:the page|url)\b/i.test(error.message)) throw error;
+    const tab = await chrome.tabs.get(target.tabId).catch(() => undefined);
+    if (!tab) throw new Error("The task's working tab is no longer available.", { cause: error });
+    const currentUrl = tab.pendingUrl || tab.url;
+    if (currentUrl && new URL(currentUrl).origin !== target.origin) {
+      throw new Error(`The working tab changed origin while inspecting ${target.origin}. Inspect the tab again after navigation.`, { cause: error });
+    }
+    if (!(await chrome.permissions.contains({ origins: [target.originPattern] }))) {
+      throw new PageControlPermissionRequiredError(target.origin, target.originPattern);
+    }
+    throw new Error(`Chrome refused page access on ${target.origin}. Check the tab and Browser Control's site access in Chrome. Tab listing and grouping remain available.`, { cause: error });
+  }
+  const installed = await sendExecutor<{ origin: string }>(target.tabId, { action: "PING" });
+  if (installed.origin !== target.origin) throw new Error("The page origin changed while browser control was starting.");
 }
 
 export async function setPageTaskIndicator(tabId: number, active: boolean): Promise<boolean> {

@@ -1,5 +1,5 @@
 import { probeCodexReviewerTools } from "./probe-codex-tools.mjs";
-import { probeReviewerConcurrency } from "./reviewer-compatibility.mjs";
+import { probeReviewerConcurrency } from "../bridge/reviewer-compatibility.mjs";
 
 for (const model of ["gpt-6-luna", "gpt-6.1-sol", "gpt-6-astra", "probe-unknown-model"]) {
   const result = await probeCodexReviewerTools(process.env.CODEX_BIN || "codex", model);

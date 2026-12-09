@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { encodeNativeMessage, LengthPrefixedJsonDecoder } from "../bridge/protocol.mjs";
-import { stopProbeProcess } from "../scripts/probe-process.mjs";
+import { stopProbeProcess } from "../bridge/probe-process.mjs";
 
 it("saves user memories directly, corrects and forgets them across turns, and keeps legacy/incognito calls isolated", async () => {
   const home = mkdtempSync(join(tmpdir(), "codex-sidebar-smoke-memory-host-"));

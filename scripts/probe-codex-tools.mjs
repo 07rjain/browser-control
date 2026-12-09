@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { APP_SERVER_ARGS } from "../bridge/codex-launch.mjs";
 import { CODEX_THREAD_RESTRICTIONS, JsonLineDecoder } from "../bridge/protocol.mjs";
-import { spawnProbeCodex, stopProbeProcess } from "./probe-process.mjs";
+import { spawnProbeCodex, stopProbeProcess } from "../bridge/probe-process.mjs";
 
 // Built-in tools Codex may still offer once CODEX_THREAD_RESTRICTIONS apply.
 // request_user_input server requests are rejected by the native host, and
