@@ -1,5 +1,12 @@
 # Browser Control changelog
 
+## 0.3.15
+
+- Carry forward the page attachment cards, sign-in recovery, saved memory guidance, navigation fixes, and Auto review compatibility checks from 0.3.14.
+- Stabilize the release smoke test by waiting for Chrome to close the sidebar and apply the pending update after the work blockers clear.
+
+Use the matching companion for the new features. See the [0.3.15 release notes](docs/RELEASE_0.3.15.md).
+
 ## 0.3.14
 
 - Show the title and site of an attached page on the message that shared it, including in reopened chats.

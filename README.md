@@ -1,11 +1,11 @@
 # Browser Control
 
-**Browser Control 0.3.14** shows page attachments in the transcript, improves
+**Browser Control 0.3.15** shows page attachments in the transcript, improves
 recovery when a site needs sign-in, and checks newer Codex CLI versions locally
-for Auto review. See the [changelog](CHANGELOG.md) and [0.3.14 release notes](docs/RELEASE_0.3.14.md).
+for Auto review. See the [changelog](CHANGELOG.md) and [0.3.15 release notes](docs/RELEASE_0.3.15.md).
 
 The portable companion supports **Linux, macOS, and Windows**. Use extension
-and companion **0.3.14** together for the new features, then fully
+and companion **0.3.15** together for the new features, then fully
 restart Chrome or Brave. A Chrome Web Store update cannot replace the native
 companion already installed on the computer. Sign-in, memory, and skills are
 preserved; this release adds no native auto-updater.

@@ -111,6 +111,13 @@ try {
     }
     throw new Error(`${description}\n${await evaluate("document.body.innerText")}`);
   };
+  const waitForWorker = async (predicate, description) => {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (await worker.evaluate(predicate)) return;
+      await delay(100);
+    }
+    throw new Error(description);
+  };
   await waitFor("Boolean(document.querySelector('[aria-label=\"Open settings\"]'))", "Missing Settings");
   await evaluate("document.querySelector('[aria-label=\"Open settings\"]').click()");
   await waitFor("document.body.innerText.includes('Browser Control ' + chrome.runtime.getManifest().version)", "Version was not shown");
@@ -134,11 +141,16 @@ try {
   writeFileSync(screenshotPath, Buffer.from(screenshot.data, "base64"));
 
   // Closing the actual panel releases its lifetime port. An extension tab still blocks reload.
-  await worker.evaluate(() => chrome.sidePanel.setOptions({ enabled: false }));
+  await browserSession.send("Target.detachFromTarget", { sessionId });
+  await worker.evaluate((id) => chrome.sidePanel.close({ windowId: id }), windowId);
+  await waitForWorker(async () => !(await chrome.runtime.getContexts({ contextTypes: ["SIDE_PANEL"] })).length,
+    "The side panel context remained open after closing it.");
   await delay(1_200);
   assert.equal(await worker.evaluate(() => globalThis.updateFixture.reloads), 0);
   await worker.evaluate(() => chrome.storage.session.set({ codexSidebarBrowserTasks: [{ key: "fixture", finished: false, canceled: false }] }));
   await probe.close();
+  await waitForWorker(async () => (await chrome.runtime.getContexts({})).every(({ contextType }) => contextType === "BACKGROUND"),
+    "An extension view remained open after closing the probe tab.");
   await delay(1_200);
   assert.equal(await worker.evaluate(() => globalThis.updateFixture.reloads), 0);
   console.log("PASS: a persisted active task blocks reload even after all extension views close.");
@@ -146,17 +158,18 @@ try {
     // Tab-removal is an actual production wakeup, with no added test-only route.
     const disposable = await context.newPage();
     await disposable.close();
-    await delay(1_200);
   };
   await worker.evaluate(() => chrome.storage.session.set({
     codexSidebarBrowserTasks: [{ key: "fixture", finished: true, canceled: false }],
     codexSidebarSkillRecording: { status: "review", nonce: crypto.randomUUID(), description: "Synthetic recording", name: "Test", notes: "", steps: [], truncated: false, updatedAt: Date.now() },
   }));
   await wakeIdleCheck();
+  await delay(1_200);
   assert.equal(await worker.evaluate(() => globalThis.updateFixture.reloads), 0);
   console.log("PASS: an unsaved skill recording still blocks installation after the task finishes.");
   await worker.evaluate(() => chrome.storage.session.remove("codexSidebarSkillRecording"));
   await wakeIdleCheck();
+  await waitForWorker(() => globalThis.updateFixture.reloads > 0, "The pending update did not reload after all blockers cleared.");
   assert.equal(await worker.evaluate(() => globalThis.updateFixture.reloads), 1);
   assert.equal(await worker.evaluate(() => globalThis.updateFixture.checks), 2);
   assert.deepEqual(errors, []);
