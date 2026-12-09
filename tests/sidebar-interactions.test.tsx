@@ -15,6 +15,7 @@ let requests: Array<Record<string, unknown>>;
 let restoredNotice: unknown;
 let reviewerAvailable: boolean;
 let reviewerCodexVersion: string;
+let supportsFastMode: boolean;
 let chatPrompt: string;
 let chatSettingsError: string | null;
 let readAccount: () => Promise<unknown>;
@@ -27,6 +28,7 @@ const revokedSession = "Your access token could not be refreshed because your re
 beforeEach(() => {
   stored = {}; requests = []; restoredNotice = null; reviewerAvailable = true;
   reviewerCodexVersion = "0.166.0";
+  supportsFastMode = false;
   chatPrompt = DEFAULT_CHAT_SYSTEM_PROMPT; chatSettingsError = null;
   capture = async () => page;
   readAccount = async () => ({ account: { type: "chatgpt", email: null, planType: "test" } });
@@ -61,7 +63,7 @@ beforeEach(() => {
             chatPrompt = (request.settings as { systemPrompt: string }).systemPrompt;
             data = { version: 1, systemPrompt: chatPrompt }; break;
           }
-          case "MODELS_READ": data = { models: [{ id: "alpha", name: "Alpha", isDefault: true }, { id: "beta", name: "Beta", isDefault: false }] }; break;
+          case "MODELS_READ": data = { models: [{ id: "alpha", name: "Alpha", isDefault: true, supportsFastMode }, { id: "beta", name: "Beta", isDefault: false }] }; break;
           case "MEMORY_READ": data = { version: 1, identity: null, revision: 0, enabled: false, records: [] }; break;
           case "RECORDING_READ": data = { status: "idle" }; break;
           case "RECORDING_START": data = { status: "recording", name: "Taught skill", description: request.description, notes: "", notice: "", steps: [], pendingOrigin: "", pendingOriginPattern: "", preview: "", previewError: "", truncated: false }; break;
@@ -583,6 +585,31 @@ describe("sidebar interactions", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Model, Alpha" }));
     expect(screen.queryByRole("option", { name: "Beta" })).toBeNull();
     expect(screen.getAllByRole("option")).toHaveLength(1);
+  });
+
+  it("uses Standard by default and sends the saved Fast preference only for supported models", async () => {
+    supportsFastMode = true;
+    await ready();
+    const fast = await screen.findByRole("button", { name: "Fast mode" });
+    expect(fast.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(fast);
+    expect(fast.getAttribute("aria-pressed")).toBe("true");
+    expect(stored.codexSidebarFastMode).toBe(true);
+
+    cleanup();
+    await ready();
+    expect((await screen.findByRole("button", { name: "Fast mode" })).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.change(screen.getByRole("textbox", { name: "Message Browser Control" }), { target: { value: "List my tabs" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send message" })));
+    expect(requests.findLast((request) => request.type === "CHAT_SEND")).toMatchObject({ fastMode: true });
+    await act(async () => emit("chat.turnCompleted", { turn: { id: "turn-teach", status: "completed" } }));
+
+    fireEvent.click(screen.getByRole("button", { name: /Model,/ }));
+    fireEvent.click(screen.getByRole("option", { name: "Beta" }));
+    expect(screen.queryByRole("button", { name: "Fast mode" })).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: "Message Browser Control" }), { target: { value: "Check my tabs again" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send message" })));
+    expect(requests.findLast((request) => request.type === "CHAT_SEND")).toMatchObject({ model: "beta", fastMode: undefined });
   });
 
   it("updates one activity row through running/failure and clears the running border and notice after completion", async () => {

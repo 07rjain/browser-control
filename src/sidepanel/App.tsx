@@ -99,6 +99,7 @@ interface ModelOption {
   description: string;
   isDefault: boolean;
   supportsBrowserTools?: boolean;
+  supportsFastMode?: boolean;
   inputModalities?: string[];
 }
 
@@ -114,6 +115,7 @@ interface RetryPayload {
   threadId?: string;
   accepted?: boolean;
   model?: string;
+  fastMode?: boolean;
 }
 
 const INITIAL_STATE: PersistedState = { threadId: null, messages: [], theme: "system", selectedModel: "", completionSoundEnabled: false };
@@ -121,6 +123,7 @@ const STORAGE_KEY = SIDEBAR_STATE_STORAGE_KEY;
 const CONVERSATION_SAVE_DELAY_MS = 400;
 const PAGE_ORIGINS_KEY = "codexSidebarGrantedPageOrigins";
 const VISIBLE_MODELS_KEY = "codexSidebarVisibleModels";
+const FAST_MODE_KEY = "codexSidebarFastMode";
 const COMPANION_SUPPORT_URL = "https://07rjain.github.io/browser-control-support/support.html";
 
 class ExtensionRequestError extends Error {
@@ -355,6 +358,7 @@ export default function App() {
   const [desktopOs, setDesktopOs] = useState("");
   const [theme, setTheme] = useState<Theme>("system");
   const [selectedModel, setSelectedModel] = useState("");
+  const [fastMode, setFastMode] = useState(false);
   const [visibleModelIds, setVisibleModelIds] = useState<string[] | null>(null);
   const modelPreferencesRef = useRef({ selectedModel, visibleModelIds });
   const [browserPermissionMode, setBrowserPermissionMode] = useState<BrowserPermissionMode>(DEFAULT_BROWSER_PERMISSION_MODE);
@@ -376,6 +380,8 @@ export default function App() {
     setCompletionNotice({ message, timestamp: Date.now() });
   }, []);
   const [models, setModels] = useState<ModelOption[]>([]);
+  const effectiveChatModel = models.find((model) => model.id === selectedModel) ?? models.find((model) => model.isDefault);
+  const fastModeAvailable = effectiveChatModel?.supportsBrowserTools !== false && effectiveChatModel?.supportsFastMode === true;
   const [toolApproval, setToolApproval] = useState<ToolApproval | null>(null);
   const [toolPermission, setToolPermission] = useState<ToolPermission | null>(null);
   const [toolStatuses, setToolStatuses] = useState<ToolStatus[]>([]);
@@ -528,7 +534,7 @@ export default function App() {
 
   useEffect(() => {
     void chrome.storage.local
-      .get([STORAGE_KEY, AUTO_REVIEW_SETTINGS_KEY, VISIBLE_MODELS_KEY, BROWSER_PERMISSION_MODE_KEY, BROWSER_TASK_ACTION_LIMIT_KEY, FULL_ACCESS_HOST_GRANT_KEY])
+      .get([STORAGE_KEY, AUTO_REVIEW_SETTINGS_KEY, VISIBLE_MODELS_KEY, FAST_MODE_KEY, BROWSER_PERMISSION_MODE_KEY, BROWSER_TASK_ACTION_LIMIT_KEY, FULL_ACCESS_HOST_GRANT_KEY])
       .then(async (stored) => {
         const state = (stored[STORAGE_KEY] as PersistedState | undefined) ?? INITIAL_STATE;
         const restoredHistory = readConversationHistory(state.conversationHistory);
@@ -567,6 +573,7 @@ export default function App() {
         setVisibleModelIds(restoredVisibleModels);
         const restoredModel = state.selectedModel ?? "";
         setSelectedModel(restoredVisibleModels && !restoredVisibleModels.includes(restoredModel) ? restoredVisibleModels[0] : restoredModel);
+        setFastMode(stored[FAST_MODE_KEY] === true);
         setCompletionSoundEnabled(Boolean(state.completionSoundEnabled));
         completionSoundEnabledRef.current = Boolean(state.completionSoundEnabled);
         setBrowserPermissionMode(normalizeBrowserPermissionMode(stored[BROWSER_PERMISSION_MODE_KEY]));
@@ -1465,6 +1472,7 @@ export default function App() {
         owner: payload.owner,
         clientMessageId: payload.clientMessageId,
         model: payload.model,
+        fastMode: payload.fastMode,
       });
       if (controller.signal.aborted) {
         rememberStoppedTurn(result.turnId);
@@ -1506,14 +1514,17 @@ export default function App() {
     if ((!text && attachedFiles.length === 0 && !attachment) || streaming || preparingFiles || attachingPage) return;
     if (attachedFiles.some((file) => !file.ready)) { setError("Choose and prepare the pages to share before sending."); return; }
     const visuals = attachedFiles.reduce((sum, file) => sum + file.pages.length, 0);
-    const selected = models.find((model) => model.id === selectedModel) ?? models.find((model) => model.isDefault);
-    if (visuals > 0 && selected?.inputModalities && !selected.inputModalities.includes("image")) { setError("Choose a model that supports images to share visual files."); return; }
+    if (visuals > 0 && effectiveChatModel?.inputModalities && !effectiveChatModel.inputModalities.includes("image")) { setError("Choose a model that supports images to share visual files."); return; }
     if (visuals > FILE_LIMITS.visualPages) { setError("Share at most 20 images/pages across all files. Choose smaller page ranges."); return; }
     const preparedBytes = attachedFiles.reduce((sum, file) => sum + file.pages.reduce((size, page) => size + page.blob.size, 0), 0);
     if (preparedBytes > FILE_LIMITS.preparedBytes) { setError("Prepared images exceed 32 MiB. Choose fewer pages."); return; }
     const characters = text.length + (attachment?.selectedText.length ?? 0) + (attachment?.readableText.length ?? 0) + attachedFiles.reduce((sum, file) => sum + file.text.length, 0) + visuals * 300 + attachedFiles.length * 600;
     if (characters > FILE_LIMITS.turnCharacters) { setError("The message and attachment text exceed 80,000 characters. Remove a file or choose fewer pages."); return; }
-    const payload: RetryPayload = { displayText: text || "Describe the attached files.", userText: text, pageContext: attachment ?? undefined, files: attachedFiles, owner: crypto.randomUUID(), clientMessageId: crypto.randomUUID(), userMessageId: crypto.randomUUID(), model: selectedModel || undefined };
+    const payload: RetryPayload = {
+      displayText: text || "Describe the attached files.", userText: text, pageContext: attachment ?? undefined,
+      files: attachedFiles, owner: crypto.randomUUID(), clientMessageId: crypto.randomUUID(), userMessageId: crypto.randomUUID(),
+      model: selectedModel || undefined, fastMode: fastModeAvailable ? fastMode : undefined,
+    };
     setDraft("");
     clearPageAttachment();
     setAttachedFiles([]);
@@ -1703,6 +1714,7 @@ export default function App() {
     if (origins.length > 0) await chrome.permissions.remove({ origins }).catch(() => false);
     await chrome.storage.local.remove(STORAGE_KEY);
     await chrome.storage.local.remove(VISIBLE_MODELS_KEY);
+    await chrome.storage.local.remove(FAST_MODE_KEY);
     await chrome.storage.local.remove(AUTO_REVIEW_SETTINGS_KEY);
     await chrome.storage.local.remove(BROWSER_PERMISSION_MODE_KEY);
     await chrome.storage.local.remove(FULL_ACCESS_HOST_GRANT_KEY);
@@ -1727,6 +1739,7 @@ export default function App() {
     setAttachedFiles([]);
     setTheme("system");
     setSelectedModel("");
+    setFastMode(false);
     setBrowserPermissionMode(DEFAULT_BROWSER_PERMISSION_MODE);
     setAutoReview({ ...DEFAULT_AUTO_REVIEW });
     setReviewerPromptDraft(DEFAULT_REVIEW_SYSTEM_PROMPT);
@@ -2609,6 +2622,21 @@ export default function App() {
                   </ul>
                 )}
               </div>
+              {fastModeAvailable && (
+                <button
+                  type="button"
+                  className="attach-button fast-mode-button"
+                  aria-label="Fast mode"
+                  aria-pressed={fastMode}
+                  data-tooltip="Faster replies with higher Codex usage"
+                  disabled={recordingActive}
+                  onClick={() => {
+                    const enabled = !fastMode;
+                    setFastMode(enabled);
+                    void chrome.storage.local.set({ [FAST_MODE_KEY]: enabled }).catch(() => setError("Could not save your chat speed."));
+                  }}
+                >Fast</button>
+              )}
             </div>
             {streaming ? (
               <button type="button" className="stop-button" onClick={() => void stop()} aria-label="Stop response" disabled={isStopping} data-tooltip="Stop the current response">■</button>
@@ -2617,7 +2645,7 @@ export default function App() {
             )}
           </div>
         </form>
-        <p className="composer-note">Pages and files are shared only when you add them. AI can make mistakes.</p>
+        <p className="composer-note">Pages and files are shared only when you add them. AI can make mistakes.{fastModeAvailable && fastMode && " Fast mode uses more of your Codex allowance."}</p>
       </footer>
     </main>
   );

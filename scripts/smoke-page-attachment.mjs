@@ -160,7 +160,7 @@ try {
             "account.read": { account: signedIn ? { type: "chatgpt", email: null, planType: "test" } : null, requiresOpenaiAuth: true },
             "auth.logout": {},
             "auth.login": { type: "chatgpt", loginId: "fixture-login", authUrl },
-            "models.list": { models: [{ id: "fixture", name: "Synthetic test model", description: "Local browser fixture", isDefault: true }] },
+            "models.list": { models: [{ id: "fixture", name: "Synthetic test model", description: "Local browser fixture", isDefault: true, supportsFastMode: true }] },
             "skills.list": { skills: [] },
             "chat.settingsRead": { version: 1, systemPrompt: "Synthetic browser test instructions" },
             "memory.capabilities": { version: 1, automaticChanges: 2, incognito: true },
@@ -208,6 +208,13 @@ try {
     await waitFor("!document.querySelector('.attachment-card') && Boolean(document.querySelector('[aria-label=\"Attach the current page\"]'))", "Detach did not restore Attach page.");
   }
   console.log("PASS: Attach → Detach → Attach → Remove captures real page text.");
+  await waitFor("document.querySelector('[aria-label=\"Fast mode\"]')?.getAttribute('aria-pressed') === 'false'", "Fast mode must start off.");
+  await click('[aria-label="Fast mode"]');
+  await waitFor("document.querySelector('[aria-label=\"Fast mode\"]')?.getAttribute('aria-pressed') === 'true'", "Fast mode did not enable.");
+  assert.match(await evaluate("document.querySelector('.composer-note').textContent"), /uses more of your Codex allowance/);
+  assert.equal(await worker.evaluate(async () => (await chrome.storage.local.get("codexSidebarFastMode")).codexSidebarFastMode), true);
+  await click('[aria-label="Fast mode"]');
+  console.log("PASS: Fast mode is opt-in in the packaged composer and saves its setting.");
   await click('[aria-label="Open settings"]');
   assert.equal(await evaluate("document.querySelector('[role=tabpanel]:not([hidden]) input').type"), "checkbox", "General controls must precede appearance");
   await click('[role="tab"][id$="-models-tab"]');

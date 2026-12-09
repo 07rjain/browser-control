@@ -62,6 +62,7 @@ export const uiRequestSchema = z.discriminatedUnion("type", [
     owner: z.string().uuid().optional(),
     clientMessageId: z.string().uuid(),
     model: z.string().min(1).max(120).optional(),
+    fastMode: z.boolean().optional(),
   }).refine((request) => request.text.trim().length > 0 || Boolean(request.attachments?.length) || Boolean(request.pageContext), "Enter a message or attach a file."),
   requestBase.extend({ type: z.literal("CHAT_CANCEL_SEND"), threadId: z.string().min(1), clientMessageId: z.string().uuid() }),
   requestBase.extend({

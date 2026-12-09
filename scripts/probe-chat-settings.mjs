@@ -95,17 +95,19 @@ export async function probeChatSettings(codexBinary) {
     }
     assert.equal((await client.request("chat.settingsRead")).systemPrompt, custom);
     const started = await client.request("chat.start", { model: "gpt-5.5" });
-    const send = async (threadId, prompt) => {
+    const send = async (threadId, prompt, fastMode) => {
       const before = bodies.length;
       const userText = "Reply with Prompt check complete. Do not use tools.";
       const result = await client.request("chat.send", {
-        threadId, clientMessageId: randomUUID(), userText,
+        threadId, clientMessageId: randomUUID(), userText, fastMode,
         text: `${userText}\nLEGACY_FALLBACK_MUST_NOT_DUPLICATE_CONTEXT`,
         pageContext: { title: "Probe page", url: "https://example.com/", selectedText: "", readableText: "STRUCTURED_PAGE_PROBE" },
       });
       assert.equal((await client.finished(result.turnId)).status, "completed");
       assert.equal(bodies.length, before + 1);
       const body = bodies.at(-1);
+      if (fastMode === true) assert.equal(body.service_tier, "priority");
+      if (fastMode === false) assert.notEqual(body.service_tier, "priority");
       const latestUserInput = body.input.filter((item) => item.type === "message" && item.role === "user").at(-1);
       const userParts = latestUserInput.content.map((part) => part.text).join("\n");
       assert.ok(userParts.includes(userText), "The raw user intent must reach Codex");
@@ -129,6 +131,11 @@ export async function probeChatSettings(codexBinary) {
       return result.turnId;
     };
     const firstTurn = await send(started.threadId, custom);
+    const model = (await client.request("models.list")).models.find((entry) => entry.id === "gpt-5.5");
+    if (model?.supportsFastMode) {
+      await send(started.threadId, custom, true);
+      await send(started.threadId, custom, false);
+    }
     const beforeSave = bodies.length;
     await client.request("chat.settingsWrite", { version: 1, systemPrompt: updated });
     assert.equal(bodies.length, beforeSave, "Saving must not start inference");

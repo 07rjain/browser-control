@@ -35,7 +35,8 @@ export function createChatInputService(root, uploads, { startTurn, interrupt, as
     if (closed) throw new Error("Chat preparation has stopped.");
     const id = checkedId(params.clientMessageId);
     if (params.model !== undefined && (typeof params.model !== "string" || params.model.length > 120)) throw new Error("Invalid model.");
-    const hash = createHash("sha256").update(JSON.stringify({ threadId: params.threadId, userText: params.userText ?? params.text, pageContext: params.pageContext, attachments: params.attachments ?? [], model: params.model, memoryVersion: params.memoryVersion })).digest("hex");
+    if (params.fastMode !== undefined && typeof params.fastMode !== "boolean") throw new Error("Invalid chat speed.");
+    const hash = createHash("sha256").update(JSON.stringify({ threadId: params.threadId, userText: params.userText ?? params.text, pageContext: params.pageContext, attachments: params.attachments ?? [], model: params.model, memoryVersion: params.memoryVersion, fastMode: params.fastMode })).digest("hex");
     const previous = read(id);
     if (previous && (previous.threadId !== params.threadId || (previous.hash && previous.hash !== hash))) throw new Error("This send ID belongs to a different message.");
     if (previous?.status === "accepted") return { turnId: previous.turnId, attachments: previous.attachments, replayed: true };
@@ -49,7 +50,10 @@ export function createChatInputService(root, uploads, { startTurn, interrupt, as
         save(id, { threadId: params.threadId, hash, status: "starting", bundleIds: files.map((file) => file.id) });
         // A transport failure is uncertain: leave the starting tombstone in
         // place instead of replaying browser work after a lost response.
-        const result = await startTurn({ threadId: params.threadId, clientUserMessageId: id, input, approvalPolicy: "never", model });
+        const result = await startTurn({
+          threadId: params.threadId, clientUserMessageId: id, input, approvalPolicy: "never", model,
+          ...(params.fastMode === undefined ? {} : { serviceTierForTurn: params.fastMode ? "priority" : "default" }),
+        });
         if (closed || read(id)?.status === "canceled") {
           await interrupt(params.threadId, result.turn.id).catch(() => undefined);
           throw new Error("This message was canceled.");

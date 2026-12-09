@@ -402,6 +402,13 @@ function availableModels() {
     .catch((error) => { modelCatalog = undefined; throw error; });
 }
 
+function supportsFastMode(model) {
+  const tiers = model?.serviceTiers;
+  return Array.isArray(tiers) && tiers.length > 0
+    ? tiers.some((tier) => tier?.id === "fast" || tier?.id === "priority")
+    : Array.isArray(model?.additionalSpeedTiers) && model.additionalSpeedTiers.includes("fast");
+}
+
 async function browserModel(requested) {
   const unsupported = await modelsRequiringCodeMode();
   if (unsupported.size === 0 || (requested && !unsupported.has(requested))) return requested;
@@ -939,6 +946,7 @@ async function handleRequest(message) {
           description: model.description,
           isDefault: defaultModel ? model.model === defaultModel : Boolean(model.isDefault),
           supportsBrowserTools: !unsupported.has(model.model),
+          supportsFastMode: supportsFastMode(model),
           inputModalities: model.inputModalities ?? ["text", "image"],
         })),
       };
@@ -1066,7 +1074,15 @@ async function handleRequest(message) {
       try { if (memoryEnabled(params.threadId)) snapshot = memory.read(); } catch { /* Ordinary chat remains available. */ }
       memorySources.set(params.threadId, { id: params.clientMessageId, text: typeof params.userText === "string" ? params.userText : "", identity: snapshot.identity, revision: snapshot.revision });
       try {
-        const result = await chatInputs.send(params, await browserModel(params.model));
+        let model = await browserModel(params.model);
+        if (params.fastMode === true) {
+          const models = await availableModels();
+          model ??= models.find((entry) => entry.isDefault)?.model;
+          if (!supportsFastMode(models.find((entry) => entry.model === model))) {
+            throw new Error("Fast mode is unavailable for this model or account. Choose Standard speed or a model that supports Fast.");
+          }
+        }
+        const result = await chatInputs.send(params, model);
         if (result.replayed) memorySources.delete(params.threadId);
         return result;
       } catch (error) { memorySources.delete(params.threadId); throw error; }

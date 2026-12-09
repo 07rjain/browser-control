@@ -24,6 +24,8 @@ Local validation on 2026-11-13 passed typecheck, lint, build, **303 tests** (one
 
 A Chrome side-panel extension powered by the user's ChatGPT Codex subscription through the official Codex App Server interface.
 
+Development builds show a **Fast** toggle beside the composer model when the companion's Codex catalog advertises Fast mode. Fast is off by default. It requests higher-speed generation from the selected model and uses more of your Codex allowance. The preference is saved locally and applies to subsequent chat messages. Use matching extension and companion builds.
+
 The repository contains the implemented MVP plus the approved supervised browser-control milestone: sidebar chat, managed ChatGPT sign-in, model selection, explicit current-page attachment, seven tab tools, eleven typed page tools, and message Copy/Fork actions. It does not contain remote control, unattended automation, arbitrary JavaScript/selectors, connectors, analytics, publisher API keys, or ChatGPT cookie scraping.
 
 ## Version 0.3.8

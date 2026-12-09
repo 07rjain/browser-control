@@ -109,6 +109,23 @@ describe("private attachment transfer", () => {
 });
 
 describe("typed Codex input and send recovery", () => {
+  it("uses a turn-only speed override and includes the selected speed in the send identity", async () => {
+    const { store, root, owner } = setup();
+    const { api, startTurn } = service(root, store);
+    const params = { threadId: "thread-1", clientMessageId: randomUUID(), userText: "List my tabs.", owner };
+
+    await api.send({ ...params, fastMode: true });
+    expect(startTurn.mock.calls[0][0]).toMatchObject({ serviceTierForTurn: "priority" });
+    expect(startTurn.mock.calls[0][0]).not.toHaveProperty("serviceTier");
+    await expect(api.send({ ...params, fastMode: true })).resolves.toMatchObject({ replayed: true });
+    await expect(api.send({ ...params, fastMode: false })).rejects.toThrow("different message");
+
+    await api.send({ ...params, clientMessageId: randomUUID(), fastMode: false });
+    expect(startTurn.mock.calls[1][0]).toMatchObject({ serviceTierForTurn: "default" });
+    await api.send({ ...params, clientMessageId: randomUUID() });
+    expect(startTurn.mock.calls[2][0]).not.toHaveProperty("serviceTierForTurn");
+  });
+
   it("emits images and reference text, keeps paths out of caller control, and sends once on repeated acknowledgement loss", async () => {
     const { store, root, owner } = setup();
     const file = image(store, owner);
