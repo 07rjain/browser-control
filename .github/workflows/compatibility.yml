@@ -38,7 +38,7 @@ jobs:
           package-manager-cache: false
       - id: keys
         name: Compute cache keys
-        run: node scripts/ci-tools.mjs print-key >> "$GITHUB_OUTPUT"
+        run: node scripts/ci-tools.mjs print-key --codex-set=all >> "$GITHUB_OUTPUT"
       - id: nm-cache
         name: Cache node_modules
         uses: actions/cache@v6
@@ -67,11 +67,11 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/browser-control-ci-tools
-          key: tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.tools }}
+          key: tools-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.tools }}
       - name: Prepare Codex CLI versions and Node 20 runtime
-        run: node scripts/ci-tools.mjs prepare
+        run: node scripts/ci-tools.mjs prepare --codex-set=all
       - name: Run full Linux quality gate
-        run: node scripts/ci-check.mjs --mode=full
+        run: node scripts/ci-check.mjs --mode=full --codex-set=all
 
   native:
     name: ${{ matrix.label }} / Native compatibility
@@ -86,6 +86,8 @@ jobs:
           # Keep Intel macOS while GitHub's hosted ARM64 pool cancels queued jobs.
           - os: macos-15-intel
             label: macOS
+    env:
+      CODEX_SET: ${{ github.event_name == 'workflow_call' && 'all' || 'boundary' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -98,13 +100,13 @@ jobs:
       - id: keys
         name: Compute cache keys
         shell: bash
-        run: node scripts/ci-tools.mjs print-key >> "$GITHUB_OUTPUT"
+        run: node scripts/ci-tools.mjs print-key --codex-set="${{ env.CODEX_SET }}" >> "$GITHUB_OUTPUT"
       - name: Cache Codex CLI versions and Node 20 runtime
         uses: actions/cache@v6
         with:
           path: ~/.cache/browser-control-ci-tools
-          key: tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.tools }}
+          key: tools-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.tools }}
       - name: Prepare Codex CLI versions and Node 20 runtime
-        run: node scripts/ci-tools.mjs prepare
+        run: node scripts/ci-tools.mjs prepare --codex-set=${{ env.CODEX_SET }}
       - name: Run OS native, packaging, memory, and Codex compatibility checks
-        run: node scripts/ci-check.mjs --mode=native
+        run: node scripts/ci-check.mjs --mode=native --codex-set=${{ env.CODEX_SET }}

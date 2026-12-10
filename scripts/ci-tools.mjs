@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,9 +8,20 @@ import { fileURLToPath } from "node:url";
 export const NODE20_VERSION = "20.20.2";
 export const BRIDGE_CODEX_VERSION = "0.162.1";
 export const REVIEWER_CODEX_VERSIONS = Object.freeze(["0.164.0", "0.165.0", "0.169.0", "0.172.0"]);
+export const BOUNDARY_REVIEWER_CODEX_VERSIONS = Object.freeze(["0.172.0"]);
 export const ALL_CODEX_VERSIONS = Object.freeze([BRIDGE_CODEX_VERSION, ...REVIEWER_CODEX_VERSIONS]);
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+export function reviewerVersionsForSet(codexSet = "all") {
+  if (codexSet === "all") return REVIEWER_CODEX_VERSIONS;
+  if (codexSet === "boundary") return BOUNDARY_REVIEWER_CODEX_VERSIONS;
+  throw new Error(`Unsupported --codex-set=${codexSet}. Expected all or boundary.`);
+}
+
+export function codexVersionsForSet(codexSet = "all") {
+  return [BRIDGE_CODEX_VERSION, ...reviewerVersionsForSet(codexSet)];
+}
 
 export function ciToolsDir() {
   return process.env.BROWSER_CONTROL_CI_TOOLS_DIR || join(homedir(), ".cache", "browser-control-ci-tools");
@@ -98,6 +109,28 @@ async function ensureNode20(root) {
   }
 }
 
+function pruneUnusedCodexAssets(directory) {
+  let entries;
+  try {
+    entries = readdirSync(directory, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const fullPath = join(directory, entry.name);
+    if (entry.isDirectory()) {
+      // Remove optional voice runtime (GStreamer + voice host) unused by app-server probes.
+      if (entry.name === "voice") {
+        rmSync(fullPath, { recursive: true, force: true });
+      } else {
+        pruneUnusedCodexAssets(fullPath);
+      }
+    } else if (/^(?:codex-code-mode-host|rg)(?:\.exe)?$/i.test(entry.name)) {
+      rmSync(fullPath, { force: true });
+    }
+  }
+}
+
 function installCodexVersion(version, root) {
   const target = codexBinPath(version, root);
   if (existsSync(target)) return Promise.resolve();
@@ -113,19 +146,24 @@ function installCodexVersion(version, root) {
     child.stderr.on("data", (chunk) => { output += chunk; });
     child.once("error", rejectInstall);
     child.once("close", (code) => {
-      if (code === 0 && existsSync(target)) resolveInstall();
-      else rejectInstall(new Error(`Failed to install @openai/codex@${version} (exit ${code}):\n${output}`));
+      if (code === 0 && existsSync(target)) {
+        pruneUnusedCodexAssets(join(prefix, "node_modules", "@openai"));
+        resolveInstall();
+      } else {
+        rejectInstall(new Error(`Failed to install @openai/codex@${version} (exit ${code}):\n${output}`));
+      }
     });
   });
 }
 
-export async function prepareCiTools(root = ciToolsDir()) {
+export async function prepareCiTools({ root = ciToolsDir(), codexSet = "all" } = {}) {
   const started = Date.now();
+  const versions = codexVersionsForSet(codexSet);
   mkdirSync(root, { recursive: true });
-  const missingCodex = ALL_CODEX_VERSIONS.filter((version) => !existsSync(codexBinPath(version, root)));
+  const missingCodex = versions.filter((version) => !existsSync(codexBinPath(version, root)));
   const missingNode20 = !existsSync(node20BinPath(root));
   if (!missingCodex.length && !missingNode20) {
-    process.stdout.write(`CI tools cache warm (${ALL_CODEX_VERSIONS.length} Codex versions + Node ${NODE20_VERSION}).\n`);
+    process.stdout.write(`CI tools cache warm (${versions.length} Codex versions [${versions.join(",")}] + Node ${NODE20_VERSION}).\n`);
     return;
   }
   await Promise.all([
@@ -138,13 +176,15 @@ export async function prepareCiTools(root = ciToolsDir()) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const command = process.argv[2];
+  const codexSet = process.argv.find((arg) => arg.startsWith("--codex-set="))?.slice("--codex-set=".length) ?? "all";
   if (command === "print-key") {
     const pw = playwrightVersionFromLockfile();
-    const toolsKey = `node${NODE20_VERSION}-codex-${ALL_CODEX_VERSIONS.join("_")}`;
+    const versions = codexVersionsForSet(codexSet);
+    const toolsKey = `node${NODE20_VERSION}-codex-${versions.join("_")}`;
     process.stdout.write(`playwright=${pw}\ntools=${toolsKey}\n`);
   } else if (command === "prepare") {
-    await prepareCiTools();
+    await prepareCiTools({ codexSet });
   } else {
-    throw new Error(`Usage: node scripts/ci-tools.mjs <print-key|prepare>`);
+    throw new Error("Usage: node scripts/ci-tools.mjs <print-key|prepare> [--codex-set=all|boundary]");
   }
 }

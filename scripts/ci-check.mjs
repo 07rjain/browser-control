@@ -5,16 +5,18 @@ import { fileURLToPath } from "node:url";
 import {
   BRIDGE_CODEX_VERSION,
   NODE20_VERSION,
-  REVIEWER_CODEX_VERSIONS,
   codexBinPath,
   node20BinPath,
+  reviewerVersionsForSet,
 } from "./ci-tools.mjs";
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const modeArg = process.argv.find((arg) => arg.startsWith("--mode="))?.slice("--mode=".length) ?? "native";
+const codexSetArg = process.argv.find((arg) => arg.startsWith("--codex-set="))?.slice("--codex-set=".length) ?? "all";
 if (!["full", "native"].includes(modeArg)) {
   throw new Error(`Unsupported --mode=${modeArg}. Expected full or native.`);
 }
+const reviewerVersions = reviewerVersionsForSet(codexSetArg);
 
 const timings = [];
 
@@ -72,15 +74,15 @@ async function runPool(tasks, concurrency) {
   }
 }
 
-async function runCodexChecks() {
+async function runCodexChecks(suiteConcurrencyOverride) {
   const cpus = availableParallelism();
-  const suiteConcurrency = Math.min(3, Math.max(2, Math.floor(cpus / 2) + 1));
-  const probeConcurrency = String(Math.max(2, Math.min(3, Math.ceil(cpus / suiteConcurrency))));
+  const suiteConcurrency = suiteConcurrencyOverride ?? Math.min(3, Math.max(2, Math.floor(cpus / 2) + 1));
+  const probeConcurrency = String(Math.max(2, Math.min(4, Math.ceil(cpus / suiteConcurrency))));
   const tasks = [
     () => runCommand(`bridge (Codex ${BRIDGE_CODEX_VERSION})`, process.execPath, ["scripts/smoke-native-host.mjs"], {
       env: { ...process.env, CODEX_BIN: codexBinPath(BRIDGE_CODEX_VERSION), PROBE_CONCURRENCY: probeConcurrency },
     }),
-    ...REVIEWER_CODEX_VERSIONS.map((version) => () => runCommand(`reviewer (Codex ${version})`, process.execPath, ["scripts/probe-auto-review.mjs"], {
+    ...reviewerVersions.map((version) => () => runCommand(`reviewer (Codex ${version})`, process.execPath, ["scripts/probe-auto-review.mjs"], {
       env: { ...process.env, CODEX_BIN: codexBinPath(version), PROBE_CONCURRENCY: probeConcurrency },
     })),
   ];
@@ -100,14 +102,16 @@ async function runFullMode() {
     ], 4);
   };
 
+  // Cap Vitest workers and serialize Codex suites so the critical path
+  // (typecheck -> vite build -> browser smokes) is not CPU-starved on 4-core runners.
   await runPool([
     buildAndDownstream,
+    () => runCommand("unit tests (vitest)", binPath("vitest"), ["run", "--maxWorkers=2"]),
     () => runCommand("lint", binPath("eslint"), ["."]),
-    () => runCommand("unit tests (vitest)", binPath("vitest"), ["run"]),
     () => runCommand("smoke:os-host", process.execPath, ["scripts/smoke-os-host.mjs"]),
     () => runCommand("smoke:memory (Node 24)", process.execPath, ["scripts/smoke-memory.mjs"]),
     () => runCommand(`smoke:memory (Node ${NODE20_VERSION})`, node20BinPath(), ["scripts/smoke-memory.mjs"]),
-    runCodexChecks,
+    () => runCodexChecks(1),
   ], 7);
 }
 
@@ -122,7 +126,7 @@ async function runNativeMode() {
     () => runCommand("smoke:os-host", process.execPath, ["scripts/smoke-os-host.mjs"]),
     () => runCommand("smoke:memory (Node 24)", process.execPath, ["scripts/smoke-memory.mjs"]),
     () => runCommand(`smoke:memory (Node ${NODE20_VERSION})`, node20BinPath(), ["scripts/smoke-memory.mjs"]),
-    runCodexChecks,
+    () => runCodexChecks(),
   ], 5);
 }
 
@@ -132,7 +136,7 @@ try {
   else await runNativeMode();
 } finally {
   const totalSec = ((Date.now() - startedAll) / 1000).toFixed(1);
-  process.stdout.write(`\nSummary (${modeArg}, ${process.platform}, wall ${totalSec}s):\n`);
+  process.stdout.write(`\nSummary (${modeArg}/${codexSetArg}, ${process.platform}, wall ${totalSec}s):\n`);
   for (const item of timings.sort((a, b) => b.elapsedMs - a.elapsedMs)) {
     process.stdout.write(`  ${item.ok ? "PASS" : "FAIL"} ${(item.elapsedMs / 1000).toFixed(1).padStart(5)}s  ${item.label}\n`);
   }

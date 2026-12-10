@@ -32,11 +32,15 @@ const extensionZip = join(
 function zipDirectory(directory, output) {
   rmSync(output, { force: true });
   if (process.platform === "win32") {
-    execFileSync("powershell.exe", [
-      "-NoProfile",
-      "-Command",
-      `Compress-Archive -Path (Join-Path '${directory.replaceAll("'", "''")}' '*') -DestinationPath '${output.replaceAll("'", "''")}'`,
-    ]);
+    const quote = (value) => `'${value.replaceAll("'", "''")}'`;
+    // Use the .NET Framework ZipFile API directly instead of Compress-Archive
+    // to avoid slow PowerShell Archive module startup and cross-version quirks.
+    const create = [
+      "$ErrorActionPreference = 'Stop'",
+      "Add-Type -AssemblyName System.IO.Compression.FileSystem",
+      `[System.IO.Compression.ZipFile]::CreateFromDirectory(${quote(directory)}, ${quote(output)})`,
+    ].join("; ");
+    execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", create]);
     return;
   }
   execFileSync("zip", ["-q", "-r", output, "."], {
