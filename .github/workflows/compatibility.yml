@@ -24,13 +24,96 @@ concurrency:
 
 jobs:
   check:
-    name: ${{ matrix.os }} / Node 24
+    name: ${{ matrix.os }} / Node 24 / ${{ matrix.suite }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         # GitHub has been cancelling queued macOS ARM64 jobs before execution.
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
+        suite: [package, unit-1, unit-2, browser]
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.ci-playwright
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.release_ref || github.sha }}
+      - uses: actions/setup-node@v7
+        id: node
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: dependencies
+        with:
+          path: node_modules
+          key: desktop-node-modules-v1-${{ matrix.os }}-${{ runner.arch }}-${{ steps.node.outputs.node-version }}-${{ hashFiles('package.json', 'package-lock.json', '.npmrc') }}
+      - if: steps.dependencies.outputs.cache-hit != 'true'
+        run: npm ci
+      # Save the clean installation before running any build or test scripts.
+      - if: matrix.suite == 'package' && steps.dependencies.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules
+          key: ${{ steps.dependencies.outputs.cache-primary-key }}
+      - if: matrix.suite == 'package'
+        run: npm run lint
+      - name: Typecheck and build release packages
+        if: matrix.suite == 'package'
+        run: npm run build:release
+      - if: matrix.suite == 'package'
+        run: npm run test:release
+      - if: matrix.suite == 'unit-1'
+        run: npm test -- --shard=1/2
+      - if: matrix.suite == 'unit-2'
+        run: npm test -- --shard=2/2
+      - name: Read the locked Playwright version
+        if: matrix.suite == 'browser'
+        id: playwright
+        shell: bash
+        run: echo "version=$(node -p "require('./package-lock.json').packages['node_modules/playwright-core'].version")" >> "$GITHUB_OUTPUT"
+      - if: matrix.suite == 'browser'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: chromium
+        with:
+          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
+          key: desktop-chromium-v1-${{ matrix.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - name: Install Playwright's full Chromium build
+        if: matrix.suite == 'browser' && steps.chromium.outputs.cache-hit != 'true'
+        run: npx --no-install playwright install --no-shell chromium
+      - name: Install missing Chromium shared libraries on Linux
+        if: matrix.suite == 'browser' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          chromium=$(node -p "require('playwright').chromium.executablePath()")
+          libraries=$(ldd "$chromium")
+          if [[ "$libraries" == *'not found'* ]]; then
+            npx --no-install playwright install-deps chromium
+          fi
+      - if: matrix.suite == 'browser' && steps.chromium.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
+          key: ${{ steps.chromium.outputs.cache-primary-key }}
+      - name: Build the unpacked extension for Chromium
+        if: matrix.suite == 'browser'
+        run: npx --no-install vite build
+      - if: matrix.suite == 'browser'
+        run: npm run test:browser
+      - if: matrix.suite == 'browser'
+        run: node scripts/smoke-page-inspection.mjs
+      - if: matrix.suite == 'browser'
+        run: node scripts/smoke-extension-updates.mjs
+
+  native-bridge:
+    name: Native bridge / ${{ matrix.os }} / Codex 0.162.1
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
         os: [ubuntu-latest, windows-latest, macos-15-intel]
     steps:
       - uses: actions/checkout@v7
@@ -41,20 +124,9 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm test
       - name: Install the verified Codex CLI for signed-out localhost probes
-        run: npm install --global @openai/codex@0.162.1
+        run: npm install --global --no-audit --no-fund @openai/codex@0.162.1
       - run: npm run test:bridge
-      - run: npm run build:release
-      - run: npm run test:release
-      - name: Install Chromium for the isolated extension sidebar checks
-        run: npx playwright install --with-deps chromium
-      - run: npm run test:browser
-      - run: node scripts/smoke-page-inspection.mjs
-      - run: node scripts/smoke-extension-updates.mjs
 
   memory-runtime:
     name: Memory / ${{ matrix.os }} / Node ${{ matrix.node }}
@@ -94,5 +166,5 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - run: npm install --global @openai/codex@${{ matrix.codex }}
+      - run: npm install --global --no-audit --no-fund @openai/codex@${{ matrix.codex }}
       - run: node scripts/probe-auto-review.mjs
