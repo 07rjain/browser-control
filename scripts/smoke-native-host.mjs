@@ -7,7 +7,7 @@ import { encodeNativeMessage, LengthPrefixedJsonDecoder } from "../bridge/protoc
 import { LEGACY_THREAD_ERROR } from "../bridge/restricted-threads.mjs";
 import { stopProbeProcess } from "../bridge/probe-process.mjs";
 import { APP_SERVER_ARGS, codexInvocation } from "../bridge/codex-launch.mjs";
-import { probeCodexTools, probeCodexImageInput, probeCodexReviewerTools } from "./probe-codex-tools.mjs";
+import { defaultProbeConcurrency, probeCodexTools, probeCodexImageInput, probeCodexReviewerTools, runWithConcurrency } from "./probe-codex-tools.mjs";
 
 import { probeReviewerConcurrency } from "../bridge/reviewer-compatibility.mjs";
 import { probeChatSettings } from "./probe-chat-settings.mjs";
@@ -152,14 +152,21 @@ try {
   });
   process.stdout.write("Native bridge smoke test passed (isolated, signed-out account).\n");
   await stopProbeProcess(host);
-  process.stdout.write(`Main chat prompt probe: ${JSON.stringify(await probeChatSettings(codexBinary))}\n`);
-  for (const model of ["gpt-6-luna", "gpt-6.1-sol", "gpt-6-astra", "probe-unknown-model"]) await probeCodexReviewerTools(codexBinary, model);
-  await probeReviewerConcurrency(codexBinary);
+  const reviewerModels = ["gpt-6-luna", "gpt-6.1-sol", "gpt-6-astra", "probe-unknown-model"];
+  const isolatedProbes = [
+    () => probeChatSettings(codexBinary),
+    ...reviewerModels.map((model) => () => probeCodexReviewerTools(codexBinary, model)),
+    () => probeReviewerConcurrency(codexBinary),
+    () => probeCodexTools(codexBinary),
+    () => probeCodexImageInput(codexBinary),
+  ];
+  const [chatSettings, ...rest] = await runWithConcurrency(isolatedProbes, defaultProbeConcurrency(), (run) => run());
+  const toolResults = rest[reviewerModels.length + 1];
+  process.stdout.write(`Main chat prompt probe: ${JSON.stringify(chatSettings)}\n`);
   process.stdout.write("Reviewer isolation and concurrent structured-output probes passed.\n");
-  for (const result of await probeCodexTools(codexBinary)) {
+  for (const result of toolResults) {
     process.stdout.write(`Codex tools for ${result.label}: ${result.names.join(", ")}\n`);
   }
-  await probeCodexImageInput(codexBinary);
   process.stdout.write("Codex local-image input passed with built-in image and shell tools disabled.\n");
 } finally {
   await stopProbeProcess(host);

@@ -261,16 +261,23 @@ to delete Browser Control data or reinstall the companion for a revoked token.
 
 The [Desktop compatibility workflow](.github/workflows/compatibility.yml) runs on pull requests, pushes to `main`, and manual dispatch. Feature-branch pushes do not start a second copy of PR checks, and tag pushes do not duplicate the release workflow's checks. A new PR revision cancels that PR's outdated run; main, manual, and release runs are allowed to finish.
 
-Desktop compatibility runs full checks on Ubuntu, Windows, and macOS with Node.js 24 and Codex CLI 0.162.1. It also runs memory checks on Node.js 20 and 24 and Auto review probes on Codex CLI 0.164.0, 0.165.0, 0.169.0, and 0.172.0 across those operating systems. The release workflow runs the same matrix at the exact tagged commit before publishing. The macOS jobs use hosted Intel runners after GitHub canceled ARM64 jobs in the queue.
+Desktop compatibility runs three parallel jobs (Linux, Windows, and macOS) with cached dependencies, Playwright Chromium, Node.js 20, and verified Codex CLI versions (`0.162.1`, `0.164.0`, `0.165.0`, `0.169.0`, and `0.172.0`):
+
+- **Linux (`ubuntu-latest`)** runs the full platform-independent and Linux gate concurrently: typecheck, lint, Vitest unit suite, extension + companion build/packaging, extracted companion smoke, all three isolated Playwright Chromium extension checks (`test:browser`, page inspection, and extension updates), POSIX host/lifecycle smoke, Node.js 20 & 24 memory smoke, Codex `0.162.1` bridge probes, and Auto review compatibility probes across `0.164.0`, `0.165.0`, `0.169.0`, and `0.172.0`.
+- **Windows (`windows-latest`)** and **macOS (`macos-15-intel`)** run zero-`node_modules` native compatibility gates concurrently: OS-native companion packaging & extraction smoke (`Compress-Archive`/`ZipFile` on Windows, `zip`/`unzip` on macOS), OS-native launcher & process lifecycle smoke (`.NET Framework csc.exe` `native-host.exe` on Windows, `/bin/sh` launcher on macOS, descendant stream teardown, and `.cmd` shim EOF shutdown), Node.js 20 & 24 memory smoke, Codex `0.162.1` bridge probes, and Auto review compatibility probes across `0.164.0`, `0.165.0`, `0.169.0`, and `0.172.0`.
+
+The release workflow runs the exact same three-OS compatibility gate at the tagged commit before publishing. The macOS job uses a hosted Intel runner after GitHub canceled ARM64 jobs in the queue.
 
 | Check | Purpose |
 | --- | --- |
-| `npm ci` | Reproduce the exact dependency versions in the lockfile. |
-| Typecheck and lint | Catch incompatible types and static code errors. |
-| `npm test` | Check observable UI, protocol, safety-policy, lifecycle, and platform behavior. |
-| `npm run test:bridge` | Exercise the real Codex/native protocol using a signed-out temporary home and local synthetic providers. |
-| `npm run build:release` and `npm run test:release` | Build extension/companion archives, then verify the extracted companion starts correctly. |
-| `npm run test:browser` | Run the packaged sidebar's connection-error, retry, page-attachment toggle and protected-page checks in isolated Chromium on each desktop OS. |
+| Cached `npm ci` (Linux) | Reproduce exact lockfile dependency versions without reinstalling unchanged packages. |
+| Typecheck and lint (Linux) | Catch incompatible types and static code errors without duplicating `tsc -b`. |
+| `npm test` (Linux) | Check observable UI, protocol, safety-policy, lifecycle, and platform behavior. |
+| `scripts/smoke-os-host.mjs` (Linux, Windows, macOS) | Verify native launchers (`csc.exe` on Windows, `/bin/sh` on POSIX), descendant process cleanup, and `.cmd` shim EOF teardown per OS. |
+| `scripts/smoke-memory.mjs` (Linux, Windows, macOS × Node 20 & 24) | Verify atomic file persistence, OS permissions, symlinks/junctions, and concurrent writers across runtimes. |
+| `npm run test:bridge` & `test:reviewer` (Linux, Windows, macOS × 5 Codex versions) | Exercise the real Codex/native protocol and Auto review isolation using signed-out temporary homes and local synthetic providers. |
+| `build:release` & `test:release` (Linux, Windows, macOS) | Build and extract companion archives with native tools and verify the packaged host starts and handles Unicode paths, memory CRUD, prompts, and binary uploads. |
+| `test:browser`, page inspection & update smokes (Linux) | Run the packaged sidebar's connection-error, retry, page-attachment, page-inspection, and update checks in isolated Chromium concurrently. |
 
 This catches differences in Windows executable/shim resolution, POSIX launchers, paths, packaging and the packaged sidebar before changes reach users. It builds and checks artifacts without publishing them. It does not exercise a live signed-in ChatGPT workspace or the user's installed browser profile; those require the installed-host and manual Chrome checks.
 

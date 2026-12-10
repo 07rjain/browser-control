@@ -1,10 +1,29 @@
 import { createServer } from "node:http";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { APP_SERVER_ARGS } from "../bridge/codex-launch.mjs";
 import { CODEX_THREAD_RESTRICTIONS, JsonLineDecoder } from "../bridge/protocol.mjs";
 import { spawnProbeCodex, stopProbeProcess } from "../bridge/probe-process.mjs";
+
+export async function runWithConcurrency(items, concurrency, task) {
+  const limit = Math.max(1, Math.min(items.length, concurrency));
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  await Promise.all(Array.from({ length: limit }, async () => {
+    while (nextIndex < items.length) {
+      const index = nextIndex++;
+      results[index] = await task(items[index], index);
+    }
+  }));
+  return results;
+}
+
+export function defaultProbeConcurrency() {
+  const configured = Number(process.env.PROBE_CONCURRENCY);
+  if (Number.isInteger(configured) && configured >= 1) return configured;
+  return Math.max(2, Math.min(availableParallelism(), 4));
+}
 
 // Built-in tools Codex may still offer once CODEX_THREAD_RESTRICTIONS apply.
 // request_user_input server requests are rejected by the native host, and
@@ -189,19 +208,16 @@ async function capturedTools(codexBinary, model, { resumeUnrestricted, imageInpu
 }
 
 export async function probeCodexTools(codexBinary) {
-  const results = [];
-  for (const model of PROBE_MODELS) {
-    for (const resumeUnrestricted of [false, true]) {
-      const names = await capturedTools(codexBinary, model, { resumeUnrestricted });
-      const allowed = resumeUnrestricted ? ALLOWED_LEGACY_RESUME_TOOLS : ALLOWED_BUILT_IN_TOOLS;
-      const unexpected = names.filter((name) => name !== DYNAMIC_NAMESPACE && !allowed.has(name));
-      const label = `${model}${resumeUnrestricted ? " (resumed)" : ""}`;
-      if (!names.includes(DYNAMIC_NAMESPACE)) throw new Error(`${label}: dynamic browser tools were not offered.`);
-      if (unexpected.length > 0) throw new Error(`${label}: Codex still offered built-in tools ${unexpected.join(", ")}.`);
-      results.push({ label, names });
-    }
-  }
-  return results;
+  const cases = PROBE_MODELS.flatMap((model) => [false, true].map((resumeUnrestricted) => ({ model, resumeUnrestricted })));
+  return runWithConcurrency(cases, defaultProbeConcurrency(), async ({ model, resumeUnrestricted }) => {
+    const names = await capturedTools(codexBinary, model, { resumeUnrestricted });
+    const allowed = resumeUnrestricted ? ALLOWED_LEGACY_RESUME_TOOLS : ALLOWED_BUILT_IN_TOOLS;
+    const unexpected = names.filter((name) => name !== DYNAMIC_NAMESPACE && !allowed.has(name));
+    const label = `${model}${resumeUnrestricted ? " (resumed)" : ""}`;
+    if (!names.includes(DYNAMIC_NAMESPACE)) throw new Error(`${label}: dynamic browser tools were not offered.`);
+    if (unexpected.length > 0) throw new Error(`${label}: Codex still offered built-in tools ${unexpected.join(", ")}.`);
+    return { label, names };
+  });
 }
 
 export async function probeCodexImageInput(codexBinary) {

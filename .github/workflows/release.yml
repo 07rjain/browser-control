@@ -101,7 +101,14 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - run: npm ci
+      - id: nm-cache
+        name: Cache node_modules
+        uses: actions/cache@v6
+        with:
+          path: node_modules
+          key: nm-v1-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('package-lock.json') }}
+      - if: steps.nm-cache.outputs.cache-hit != 'true'
+        run: npm ci --no-audit --no-fund
       - run: npm run build:release
       - run: npm run test:release
       - name: Preserve exact source release assets (never overwrite)

@@ -17,6 +17,7 @@ const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const packageJson = JSON.parse(readFileSync(join(repositoryRoot, "package.json"), "utf8"));
 const version = packageJson.version;
 const bootstrap = process.argv.includes("--bootstrap");
+const companionOnly = process.argv.includes("--companion-only");
 const releaseDir = join(repositoryRoot, "release");
 const temporaryRoot = mkdtempSync(join(tmpdir(), "browser-control-release-"));
 const companionName = `browser-control-companion-${version}`;
@@ -61,24 +62,28 @@ try {
   copyFileSync(join(repositoryRoot, "companion", "README.txt"), join(companionStage, "README.txt"));
   zipDirectory(temporaryRoot, companionZip);
 
-  cpSync(join(repositoryRoot, "dist"), extensionStage, { recursive: true });
-  if (bootstrap) {
-    const manifestPath = join(extensionStage, "manifest.json");
-    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-    delete manifest.key;
-    writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-  }
-  zipDirectory(extensionStage, extensionZip);
-
   writeFileSync(
     join(releaseDir, "SHA256SUMS.txt"),
     `${checksum(companionZip)}  ${basename(companionZip)}\n`,
   );
-  writeFileSync(
-    join(releaseDir, "EXTENSION_SHA256SUMS.txt"),
-    `${checksum(extensionZip)}  ${basename(extensionZip)}\n`,
-  );
-  process.stdout.write(`${extensionZip}\n${companionZip}\n${join(releaseDir, "SHA256SUMS.txt")}\n`);
+  if (companionOnly) {
+    process.stdout.write(`${companionZip}\n${join(releaseDir, "SHA256SUMS.txt")}\n`);
+  } else {
+    cpSync(join(repositoryRoot, "dist"), extensionStage, { recursive: true });
+    if (bootstrap) {
+      const manifestPath = join(extensionStage, "manifest.json");
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+      delete manifest.key;
+      writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+    }
+    zipDirectory(extensionStage, extensionZip);
+
+    writeFileSync(
+      join(releaseDir, "EXTENSION_SHA256SUMS.txt"),
+      `${checksum(extensionZip)}  ${basename(extensionZip)}\n`,
+    );
+    process.stdout.write(`${extensionZip}\n${companionZip}\n${join(releaseDir, "SHA256SUMS.txt")}\n`);
+  }
 } finally {
   rmSync(temporaryRoot, { recursive: true, force: true });
 }

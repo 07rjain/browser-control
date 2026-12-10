@@ -23,15 +23,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
-    name: ${{ matrix.os }} / Node 24
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        # GitHub has been cancelling queued macOS ARM64 jobs before execution.
-        os: [ubuntu-latest, windows-latest, macos-15-intel]
+  linux:
+    name: Linux / Full quality gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with:
@@ -41,50 +36,56 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm test
-      - name: Install the verified Codex CLI for signed-out localhost probes
-        run: npm install --global @openai/codex@0.162.1
-      - run: npm run test:bridge
-      - run: npm run build:release
-      - run: npm run test:release
-      - name: Install Chromium for the isolated extension sidebar checks
-        run: npx playwright install --with-deps chromium
-      - run: npm run test:browser
-      - run: node scripts/smoke-page-inspection.mjs
-      - run: node scripts/smoke-extension-updates.mjs
-
-  memory-runtime:
-    name: Memory / ${{ matrix.os }} / Node ${{ matrix.node }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-15-intel]
-        node: [20, 24]
-    steps:
-      - uses: actions/checkout@v7
+      - id: keys
+        name: Compute cache keys
+        run: node scripts/ci-tools.mjs print-key >> "$GITHUB_OUTPUT"
+      - id: nm-cache
+        name: Cache node_modules
+        uses: actions/cache@v6
         with:
-          persist-credentials: false
-          ref: ${{ inputs.release_ref || github.sha }}
-      - uses: actions/setup-node@v7
+          path: node_modules
+          key: nm-v1-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('package-lock.json') }}
+      - if: steps.nm-cache.outputs.cache-hit != 'true'
+        name: Install npm dependencies
+        run: npm ci --no-audit --no-fund
+      - id: pw-cache
+        name: Cache Playwright Chromium
+        uses: actions/cache@v6
         with:
-          node-version: ${{ matrix.node }}
-          package-manager-cache: false
-      - run: node scripts/smoke-memory.mjs
+          path: ~/.cache/ms-playwright
+          key: pw-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.playwright }}
+      - if: steps.pw-cache.outputs.cache-hit != 'true'
+        name: Install Playwright Chromium (without unused headless shell)
+        run: npx playwright install --no-shell chromium
+      - name: Verify Chromium shared libraries
+        run: |
+          chrome_bin="$(find "$HOME/.cache/ms-playwright" -path '*/chrome-linux*/chrome' -type f -print -quit)"
+          if [ -z "$chrome_bin" ] || ldd "$chrome_bin" | grep -q 'not found'; then
+            npx playwright install-deps chromium
+          fi
+      - name: Cache Codex CLI versions and Node 20 runtime
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/browser-control-ci-tools
+          key: tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.tools }}
+      - name: Prepare Codex CLI versions and Node 20 runtime
+        run: node scripts/ci-tools.mjs prepare
+      - name: Run full Linux quality gate
+        run: node scripts/ci-check.mjs --mode=full
 
-  reviewer-compatibility:
-    name: Reviewer / ${{ matrix.os }} / Codex ${{ matrix.codex }}
+  native:
+    name: ${{ matrix.label }} / Native compatibility
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15-intel]
-        codex: [0.164.0, 0.165.0, 0.169.0, 0.172.0]
+        include:
+          - os: windows-latest
+            label: Windows
+          # Keep Intel macOS while GitHub's hosted ARM64 pool cancels queued jobs.
+          - os: macos-15-intel
+            label: macOS
     steps:
       - uses: actions/checkout@v7
         with:
@@ -94,5 +95,16 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - run: npm install --global @openai/codex@${{ matrix.codex }}
-      - run: node scripts/probe-auto-review.mjs
+      - id: keys
+        name: Compute cache keys
+        shell: bash
+        run: node scripts/ci-tools.mjs print-key >> "$GITHUB_OUTPUT"
+      - name: Cache Codex CLI versions and Node 20 runtime
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/browser-control-ci-tools
+          key: tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.tools }}
+      - name: Prepare Codex CLI versions and Node 20 runtime
+        run: node scripts/ci-tools.mjs prepare
+      - name: Run OS native, packaging, memory, and Codex compatibility checks
+        run: node scripts/ci-check.mjs --mode=native
