@@ -102,11 +102,11 @@ async function runFullMode() {
     ], 4);
   };
 
-  // Cap Vitest workers and serialize Codex suites so the critical path
-  // (typecheck -> vite build -> browser smokes) is not CPU-starved on 4-core runners.
+  // Serialize Codex suites on Linux so the critical path (typecheck -> vite build
+  // -> browser smokes) and Vitest workers are not CPU-starved on 4-core runners.
   await runPool([
     buildAndDownstream,
-    () => runCommand("unit tests (vitest)", binPath("vitest"), ["run", "--maxWorkers=2"]),
+    () => runCommand("unit tests (vitest)", binPath("vitest"), ["run"]),
     () => runCommand("lint", binPath("eslint"), ["."]),
     () => runCommand("smoke:os-host", process.execPath, ["scripts/smoke-os-host.mjs"]),
     () => runCommand("smoke:memory (Node 24)", process.execPath, ["scripts/smoke-memory.mjs"]),
