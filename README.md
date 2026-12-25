@@ -507,3 +507,7 @@ continue to run CI only. Follow [the one-time publishing setup](docs/AUTOMATED_R
 for the dedicated Google project, keyless GitHub authentication, and scoped
 companion-release token. Publishing is disabled until setup and a read-only check
 succeed. No extension or native-host installation is required for this CI change.
+
+## License
+
+Browser Control is licensed under the [MIT License](LICENSE). Third-party dependencies and assets retain their own licenses.
